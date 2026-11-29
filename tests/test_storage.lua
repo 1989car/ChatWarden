@@ -79,6 +79,17 @@ local function testEnsureDefaultsHandlesNonTable()
     _G.ChatWardenDB = nil
 end
 
+local function testEnsureDefaultsKeepsExistingSave()
+    -- 入参非表但全局已有真实存档时，不能覆盖用户数据
+    local saved = { settings = { threshold = 33 }, keywords = { ["我的词"] = { type = "整词" } } }
+    _G.ChatWardenDB = saved
+    local db = Storage.EnsureDefaults(nil)
+    H.assertEqual(db, saved, "应复用已有的全局存档")
+    H.assertEqual(db.settings.threshold, 33, "已有设置不能被默认值覆盖")
+    H.assertNotNil(db.keywords["我的词"], "已有关键词不能被覆盖")
+    _G.ChatWardenDB = nil
+end
+
 testDefaultsAreFilled()
 testBuiltinKeywordsArePresent()
 testRemovedBuiltinStaysRemoved()
@@ -86,3 +97,4 @@ testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
 testGetDBCreatesMissingGlobal()
 testEnsureDefaultsHandlesNonTable()
+testEnsureDefaultsKeepsExistingSave()

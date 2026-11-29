@@ -51,9 +51,15 @@ end
 
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
-        -- 全局不存在时创建并回写，保证「首次运行写入默认词表」这条链路不失效。
-        db = {}
-        _G.ChatWardenDB = db
+        -- 入参不是表时，优先复用已有的全局存档——直接新建会覆盖用户数据。
+        -- 只有全局也不存在时才创建并回写，保证「首次运行写入默认词表」这条链路不失效。
+        local existing = _G.ChatWardenDB
+        if type(existing) == "table" then
+            db = existing
+        else
+            db = {}
+            _G.ChatWardenDB = db
+        end
     end
 
     db.version = db.version or Storage.CURRENT_VERSION
