@@ -12,6 +12,12 @@ local function testCaseInsensitive()
     local f = newFilter()
     H.assertEqual(f:Match("求DAI练"), nil, "英文大写不应影响中文匹配")
     H.assertNotNil(f:Match("求代练"), "应命中「代练」")
+
+    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败
+    local ascii = KeywordFilter.New({ ["spam"] = { type = "包含" } })
+    H.assertEqual(ascii:Match("这里有SPAM广告"), "spam", "大写 ASCII 关键词应命中")
+    H.assertEqual(ascii:Match("这里有spam广告"), "spam", "小写 ASCII 关键词应命中")
+    H.assertEqual(ascii:Match("这里有Spam广告"), "spam", "混合大小写应命中")
 end
 
 local function testSubstringMatch()
@@ -26,6 +32,24 @@ local function testWholeWordRejectsAdjacentHan()
     H.assertEqual(f:Match("带本!"), "带本", "整词模式应命中后接非汉字的情况")
     H.assertEqual(f:Match("(带本)"), "带本", "整词模式应命中被符号包围的情况")
     H.assertEqual(f:Match("带本 "), "带本", "整词模式应命中后接空格的情况")
+end
+
+local function testWholeWordRejectsRealFalsePositive()
+    -- 真实的误伤场景：整词模式用于避免「代练」命中「代练师」「代练员」这类更长的词。
+    -- 注意整词模式的判定是「前后不是汉字」——因此「求代练」这种前后都是汉字的写法
+    -- 在整词模式下**不**命中；需要拦它请用默认的包含模式。
+    local f = KeywordFilter.New({ ["代练"] = { type = "整词" } })
+    H.assertNil(f:Match("代练师"), "整词模式不应命中「代练师」")
+    H.assertNil(f:Match("代练员"), "整词模式不应命中「代练员」")
+    H.assertNil(f:Match("我找代练师"), "整词模式不应命中「我找代练师」")
+    H.assertNil(f:Match("求代练"), "整词模式要求前后不是汉字，「求代练」不命中")
+    H.assertEqual(f:Match("代练"), "代练", "整词模式应命中完全相等的词")
+    H.assertEqual(f:Match("[代练]"), "代练", "整词模式应命中被符号包围的情况")
+
+    -- 包含模式（默认）才是拦「求代练」的那一个
+    local contains = KeywordFilter.New({ ["代练"] = { type = "包含" } })
+    H.assertEqual(contains:Match("求代练"), "代练", "包含模式应命中「求代练」")
+    H.assertEqual(contains:Match("代练师"), "代练", "包含模式应命中「代练师」")
 end
 
 local function testMatchAllReturnsEachKeywordOnce()
@@ -50,6 +74,7 @@ end
 testCaseInsensitive()
 testSubstringMatch()
 testWholeWordRejectsAdjacentHan()
+testWholeWordRejectsRealFalsePositive()
 testMatchAllReturnsEachKeywordOnce()
 testEmptyFilterNeverMatches()
 testBuiltInTypeDefault()

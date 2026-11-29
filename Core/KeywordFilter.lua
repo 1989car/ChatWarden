@@ -101,13 +101,17 @@ function KeywordFilter.New(keywords)
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            local entry = keywords[name]
-            self.entries[#self.entries + 1] = {
-                name = name,
-                lower = string.lower(name),
-                wholeWord = entry and entry.type == "整词",
-                isAlnum = name:match("^[%a%d]+$") ~= nil,
-            }
+            -- 空关键词名会让 string.find(text, "", 1, true) 恒真，
+            -- 也就是每条消息都会被拦——必须跳过。
+            if name ~= "" then
+                local entry = keywords[name]
+                self.entries[#self.entries + 1] = {
+                    name = name,
+                    lower = string.lower(name),
+                    wholeWord = entry and entry.type == "整词",
+                    isAlnum = name:match("^[%a%d]+$") ~= nil,
+                }
+            end
         end
     end
 
@@ -120,7 +124,10 @@ function KeywordFilter.New(keywords)
         if type(text) ~= "string" or text == "" then
             return nil
         end
-        return findFirst(self, text, string.lower(text))
+        -- findFirst 会带回匹配位置，这里只透出关键词名：
+        -- 否则调用方 table.insert(t, f:Match(x)) 会因参数个数不对报错。
+        local name = findFirst(self, text, string.lower(text))
+        return name
     end
 
     function self:MatchAll(text)
