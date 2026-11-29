@@ -116,7 +116,14 @@ API/                      适配层——唯一接触游戏 API 的地方
 
 **豁免好友与队友**是总开关，关闭后好友/队友在公共频道里也会被纳入管辖并记分。
 
-频道归属由事件名与载荷判定：`CHAT_MSG_CHANNEL` 配合 `channelBaseName` 区分综合、交易、寻求组队等；`CHAT_MSG_SAY`/`YELL` 独立成类；`CHAT_MSG_WHISPER` 与 `CHAT_MSG_BN_WHISPER` 归入密语。
+频道归属由事件名与载荷判定，且**不依赖本地化字符串**：
+
+- `CHAT_MSG_SAY` / `CHAT_MSG_YELL` 各自成类。
+- `CHAT_MSG_WHISPER` 与 `CHAT_MSG_BN_WHISPER` 归入密语。
+- `CHAT_MSG_GUILD` / `PARTY` / `RAID` / `INSTANCE_CHAT` / `OFFICER` 归入私密类（默认豁免）。
+- `CHAT_MSG_CHANNEL` 归入公共频道类。其中再按「区域频道 / 自定义频道」细分：区域频道的判定用载荷里的 `zoneChannelID`（第 7 位）与 `C_ChatInfo.GetGeneralChannelID()` 比较得到综合频道，其余区域频道（含交易、寻求组队）统一归入「其它区域频道」；自定义频道用 `C_ChatInfo.GetChannelInfoFromIdentifier(channelBaseName)` 的 `channelType` 字段判断（`Enum.PermanentChatChannelType.Custom`），这样不依赖「交易」「寻求组队」等本地化名称。
+
+设置项的频道开关按上述类别分组，用户看到的中文标签由插件自己定义，与游戏本地化无关。
 
 ### 4.2 关键词匹配
 
@@ -272,7 +279,11 @@ Forever 早期构建曾有 SavedVariables「写入但未恢复」的报告，因
 
 ### 7.3 右键菜单
 
-通过 `Menu.ModifyMenu` 挂在聊天消息上：右键玩家名 →「加入黑名单」「加入关键词」。这是添加黑名单最快的路径。
+实现方式：监听 `EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkClick", ...)`。暴雪的 `ChatFrameMixin:OnHyperlinkClick` 会先派发这个事件再调用 `SetItemRef`，回调收到 `(chatFrame, link, text, button)`。当 `button == "RightButton"` 且 `link` 以 `player:` 开头（`LinkTypes.Player`）时，解析出玩家名并弹出上下文菜单。
+
+菜单用暴雪的菜单系统：`MenuUtil.CreateContextMenu(ownerRegion, generator)`，在 generator 里用 `rootDescription:CreateButton(text, callback)` 添加条目（"加入黑名单"、"加入关键词"）。`Blizzard_Menu` 在本客户端始终加载，且 camelot 有专属的 `Camelot\Menu.xml`。
+
+这是添加黑名单最快的路径。注意 `Menu.ModifyMenu` **不适用**于聊天消息——它只能修改暴雪已注册标签的菜单（客户端里唯一的用例是小地图追踪菜单），无法为聊天消息新建菜单。
 
 ## 8. 健壮性
 
