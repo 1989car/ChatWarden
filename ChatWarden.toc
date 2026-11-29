@@ -8,4 +8,5 @@
 
 Core\Storage.lua
 Core\KeywordFilter.lua
+Core\ScoreEngine.lua
 ChatWarden.lua
