@@ -1,0 +1,19 @@
+-- 测试入口：加载 Core 层并执行断言
+-- 用法: "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
+package.path = "./?.lua;" .. package.path
+
+local H = require("tests.harness")
+
+local TEST_FILES = {
+    "tests.test_storage",
+}
+
+for _, name in ipairs(TEST_FILES) do
+    local ok, err = pcall(require, name)
+    if not ok then
+        print(string.format("加载测试文件失败: %s\n%s", name, tostring(err)))
+        os.exit(1)
+    end
+end
+
+os.exit(H.report())
