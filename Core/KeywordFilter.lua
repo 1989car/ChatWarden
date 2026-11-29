@@ -101,9 +101,9 @@ function KeywordFilter.New(keywords)
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            -- 空关键词名会让 string.find(text, "", 1, true) 恒真，
+            -- 空关键词名（或纯空白名）会让 string.find(text, "", 1, true) 恒真，
             -- 也就是每条消息都会被拦——必须跳过。
-            if name ~= "" then
+            if name:match("^%s*$") == nil then
                 local entry = keywords[name]
                 self.entries[#self.entries + 1] = {
                     name = name,

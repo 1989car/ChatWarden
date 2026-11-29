@@ -13,11 +13,37 @@ local function testCaseInsensitive()
     H.assertEqual(f:Match("求DAI练"), nil, "英文大写不应影响中文匹配")
     H.assertNotNil(f:Match("求代练"), "应命中「代练」")
 
-    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败
+    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败。
+    -- 关键词侧也要覆盖：用户添加的缩写常是大写（如 WTS），必须能匹配小写文本。
     local ascii = KeywordFilter.New({ ["spam"] = { type = "包含" } })
     H.assertEqual(ascii:Match("这里有SPAM广告"), "spam", "大写 ASCII 关键词应命中")
     H.assertEqual(ascii:Match("这里有spam广告"), "spam", "小写 ASCII 关键词应命中")
     H.assertEqual(ascii:Match("这里有Spam广告"), "spam", "混合大小写应命中")
+
+    local upper = KeywordFilter.New({ ["WTS"] = { type = "包含" } })
+    H.assertEqual(upper:Match("这里有wts广告"), "WTS", "大写关键词应匹配小写文本")
+    H.assertEqual(upper:Match("这里有WTS广告"), "WTS", "大写关键词应匹配大写文本")
+end
+
+local function testMatchReturnsExactlyOneValue()
+    local f = newFilter()
+    H.assertEqual(select("#", f:Match("求代练")), 1, "Match 命中时只应返回一个值")
+    H.assertEqual(select("#", f:Match("无关内容")), 1, "Match 未命中时也只应返回一个值")
+
+    -- 调用方常见的写法：直接塞进 table.insert，参数个数不对会报错
+    local collected = {}
+    table.insert(collected, f:Match("求代练"))
+    H.assertEqual(#collected, 1, "Match 的返回值应能直接传给 table.insert")
+end
+
+local function testEmptyAndBlankKeywordsAreSkipped()
+    local f = KeywordFilter.New({ [""] = { type = "包含" } })
+    H.assertTrue(f:IsEmpty(), "空关键词名应被跳过")
+    H.assertNil(f:Match("任意内容"), "空关键词名不应命中任何文本")
+
+    local blank = KeywordFilter.New({ ["   "] = { type = "包含" } })
+    H.assertTrue(blank:IsEmpty(), "纯空白关键词名应被跳过")
+    H.assertNil(blank:Match("任意 内容"), "纯空白关键词名不应命中任何文本")
 end
 
 local function testSubstringMatch()
@@ -72,6 +98,8 @@ local function testBuiltInTypeDefault()
 end
 
 testCaseInsensitive()
+testMatchReturnsExactlyOneValue()
+testEmptyAndBlankKeywordsAreSkipped()
 testSubstringMatch()
 testWholeWordRejectsAdjacentHan()
 testWholeWordRejectsRealFalsePositive()
