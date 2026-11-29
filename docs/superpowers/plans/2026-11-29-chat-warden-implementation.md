@@ -62,7 +62,6 @@
 ChatWarden.toc              元数据：Interface、Title、Version、SavedVariables、加载顺序
 ChatWarden.lua              引导：初始化、模块装配、事件注册、斜杠命令
 Core/                       纯逻辑层（不依赖游戏 API，可离线测试）
-  Locale.lua                纯逻辑层的中文文案常量（不含界面 API）
   Storage.lua               存档结构、默认值、版本迁移
   KeywordFilter.lua         关键词匹配（包含 / 整词）
   ScoreEngine.lua           评分信号计算、累加、衰减、阈值判定
@@ -103,7 +102,6 @@ docs/                       项目文档
 - Create: `ChatWarden.toc`
 - Create: `ChatWarden.lua`
 - Create: `Core/Storage.lua`
-- Create: `Core/Locale.lua`
 - Create: `tests/harness.lua`
 - Create: `tests/run.lua`
 - Create: `tests/test_storage.lua`
@@ -112,12 +110,11 @@ docs/                       项目文档
 - Consumes: 无（首个任务）
 - Produces:
   - `ns.Storage` 模块，提供：
-    - `Storage.GetDB()` → 返回 `ChatWardenDB` 表（读盘后调用）
-    - `Storage.EnsureDefaults(db)` → 补齐缺失字段，返回 `db`
-    - `Storage.DEFAULT_SETTINGS` → 设置项默认值的浅拷贝函数 `Storage.CopyDefaults()` → 新表
-    - `Storage.BUILTIN_KEYWORDS` → 内置关键词数组（14 条）
+    - `Storage.GetDB()` → 返回 `ChatWardenDB` 表；若全局不存在则**创建并回写**该全局，保证默认值补齐链路不失效
+    - `Storage.EnsureDefaults(db)` → 补齐缺失字段，返回 `db`；传入非表时创建新表并回写到 `ChatWardenDB`
+    - `Storage.CopyDefaults()` → 设置项默认值的新表（深拷贝嵌套的 `channels`）
+    - `Storage.BUILTIN_KEYWORDS` → 内置关键词数组（14 条，只读）
     - `Storage.CURRENT_VERSION` → 整数 `1`
-  - `ns.Locale`（Core 版）→ `ns.Locale.STORAGE_*` 若干常量，供存储层生成默认关键词表
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -267,6 +264,29 @@ local function testCopyDefaultsReturnsFreshTable()
     local b = Storage.CopyDefaults()
     a.threshold = 99
     H.assertEqual(b.threshold, 10, "CopyDefaults 每次应返回新表")
+
+    -- 嵌套表也必须独立，否则改一份会污染另一份
+    a.channels.general = false
+    H.assertEqual(b.channels.general, true, "CopyDefaults 的嵌套 channels 表也应是独立副本")
+    H.assertEqual(Storage.CopyDefaults().channels.general, true, "模块级默认值不应被外部改写")
+end
+
+local function testGetDBCreatesMissingGlobal()
+    _G.ChatWardenDB = nil
+    local db = Storage.GetDB()
+    H.assertNotNil(db, "全局缺席时 GetDB 应创建存档表")
+    H.assertEqual(_G.ChatWardenDB, db, "GetDB 创建的表应回写到全局")
+    Storage.EnsureDefaults(db)
+    H.assertNotNil(db.keywords["代练"], "全局缺席时也应写入默认词表")
+    _G.ChatWardenDB = nil
+end
+
+local function testEnsureDefaultsHandlesNonTable()
+    local db = Storage.EnsureDefaults(nil)
+    H.assertNotNil(db, "EnsureDefaults 传入非表时应返回一张表")
+    H.assertEqual(_G.ChatWardenDB, db, "EnsureDefaults 应把补齐后的表回写到全局")
+    H.assertNotNil(db.keywords["代练"], "非表入参也应写入默认词表")
+    _G.ChatWardenDB = nil
 end
 
 testDefaultsAreFilled()
@@ -274,6 +294,8 @@ testBuiltinKeywordsArePresent()
 testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
+testGetDBCreatesMissingGlobal()
+testEnsureDefaultsHandlesNonTable()
 ```
 
 创建 `tests/run.lua`：
@@ -314,22 +336,7 @@ cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests
 
 期望输出：加载 `tests.test_storage` 失败，因为 `Core/Storage` 还不存在（报错含 `module 'Core.Storage' not found`）。退出码非 0。
 
-- [ ] **Step 3: 实现 `Core/Locale.lua`**
-
-```lua
--- Core 层的文案常量。API 层的界面文本在 API/Locale.lua。
--- 写法约定：模块用局部表定义，末尾 return 该表。
--- 这样离线测试可以用 loadfile 直接加载并拿到模块表。
-local M = {}
-
-M.STORAGE_KEYWORDS_TABLE = "关键词"
-M.STORAGE_BLACKLIST_TABLE = "黑名单"
-M.STORAGE_SCORES_TABLE = "自动评分"
-
-return M
-```
-
-- [ ] **Step 4: 实现 `Core/Storage.lua`**
+- [ ] **Step 3: 实现 `Core/Storage.lua`**
 
 ```lua
 -- 存档结构、默认值与版本迁移。不依赖任何游戏 API。
@@ -339,6 +346,7 @@ local Storage = M
 
 Storage.CURRENT_VERSION = 1
 
+-- 只读：消费方不得修改本数组，否则会污染模块状态
 Storage.BUILTIN_KEYWORDS = {
     "代练", "代打", "带本", "带刷", "工作室", "脚本", "外挂",
     "秒团", "拉人", "招募", "收徒", "出售", "代售", "私聊我",
@@ -384,7 +392,9 @@ end
 
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
-        return Storage.EnsureDefaults({})
+        -- 全局不存在时创建并回写，保证「首次运行写入默认词表」这条链路不失效。
+        db = {}
+        _G.ChatWardenDB = db
     end
 
     db.version = db.version or Storage.CURRENT_VERSION
@@ -434,7 +444,15 @@ function Storage.EnsureDefaults(db)
 end
 
 function Storage.GetDB()
-    return _G.ChatWardenDB
+    -- 客户端通常会在插件代码执行前创建 ChatWardenDB 全局；
+    -- 但本客户端早期版本有过「写入但未恢复」的报告，所以这里兜住全局缺席的情况，
+    -- 否则整条「读盘→补默认→写回」链路会静默失效。
+    local db = _G.ChatWardenDB
+    if type(db) ~= "table" then
+        db = {}
+        _G.ChatWardenDB = db
+    end
+    return db
 end
 
 local _, addonNS = ...
@@ -456,7 +474,6 @@ return M
 ## SavedVariables: ChatWardenDB
 ## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
 
-Core\Locale.lua
 Core\Storage.lua
 ChatWarden.lua
 ```
@@ -493,12 +510,12 @@ local TEST_FILES = {
 }
 ```
 
-期望输出：`PASS: 21 项断言全部通过`，退出码 0。
+期望输出：`PASS: 28 项断言全部通过`，退出码 0。
 
 - [ ] **Step 8: 提交**
 
 ```bash
-cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.toc ChatWarden.lua Core/Storage.lua Core/Locale.lua tests/ && git commit -m "feat: 搭建插件骨架、测试运行器与存储层"
+cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.toc ChatWarden.lua Core/Storage.lua tests/ && git commit -m "feat: 搭建插件骨架、测试运行器与存储层"
 ```
 
 ---
@@ -761,7 +778,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 35 项断言全部通过`，退出码 0。
+期望：`PASS: 42 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1279,7 +1296,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 59 项断言全部通过`，退出码 0。
+期望：`PASS: 66 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1654,7 +1671,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 95 项断言全部通过`，退出码 0。
+期望：`PASS: 102 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -3108,7 +3125,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 100 项断言全部通过`，退出码 0。（95 项 Core 断言 + 5 项 ChatHook 断言）
+期望：`PASS: 107 项断言全部通过`，退出码 0。（102 项 Core 断言 + 5 项 ChatHook 断言）
 
 - [ ] **Step 2: 静态检查**
 
