@@ -550,8 +550,8 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.toc ChatWarden.lua Core/St
 - Consumes: `ns.Storage`（`Storage.EnsureDefaults` 产出的 `db.keywords` 结构）
 - Produces:
   - `ns.KeywordFilter.New(keywords)` → 匹配器对象
-  - 匹配器方法 `Match(text)` → `keywordName`（命中的关键词）或 `nil`
-  - 匹配器方法 `MatchAll(text)` → 命中关键词数组（按注册顺序，用于「命中多个只算一次」的判定）
+  - 匹配器方法 `Match(text)` → `keywordName`（命中的关键词）或 `nil`。**只返回这一个值**——内部查找函数会带回匹配位置，实现必须只透出关键词名，否则调用方 `table.insert(t, f:Match(x))` 会因「参数个数不对」报错。
+  - 匹配器方法 `MatchAll(text)` → 命中关键词数组（**按关键词名排序**，用于「命中多个只算一次」的判定）。关键词表以名字为键，注册顺序不可恢复，排序是唯一确定的顺序；`Match` 返回的也是这份排序里的第一个。
   - 匹配器方法 `IsEmpty()` → `boolean`
 
 - [ ] **Step 1: 写失败的测试**
@@ -573,6 +573,12 @@ local function testCaseInsensitive()
     local f = newFilter()
     H.assertEqual(f:Match("求DAI练"), nil, "英文大写不应影响中文匹配")
     H.assertNotNil(f:Match("求代练"), "应命中「代练」")
+
+    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败
+    local ascii = KeywordFilter.New({ ["spam"] = { type = "包含" } })
+    H.assertEqual(ascii:Match("这里有SPAM广告"), "spam", "大写 ASCII 关键词应命中")
+    H.assertEqual(ascii:Match("这里有spam广告"), "spam", "小写 ASCII 关键词应命中")
+    H.assertEqual(ascii:Match("这里有Spam广告"), "spam", "混合大小写应命中")
 end
 
 local function testSubstringMatch()
@@ -587,6 +593,24 @@ local function testWholeWordRejectsAdjacentHan()
     H.assertEqual(f:Match("带本!"), "带本", "整词模式应命中后接非汉字的情况")
     H.assertEqual(f:Match("(带本)"), "带本", "整词模式应命中被符号包围的情况")
     H.assertEqual(f:Match("带本 "), "带本", "整词模式应命中后接空格的情况")
+end
+
+local function testWholeWordRejectsRealFalsePositive()
+    -- 真实的误伤场景：整词模式用于避免「代练」命中「代练师」「代练员」这类更长的词。
+    -- 注意整词模式的判定是「前后不是汉字」——因此「求代练」这种前后都是汉字的写法
+    -- 在整词模式下**不**命中；需要拦它请用默认的包含模式。
+    local f = KeywordFilter.New({ ["代练"] = { type = "整词" } })
+    H.assertNil(f:Match("代练师"), "整词模式不应命中「代练师」")
+    H.assertNil(f:Match("代练员"), "整词模式不应命中「代练员」")
+    H.assertNil(f:Match("我找代练师"), "整词模式不应命中「我找代练师」")
+    H.assertNil(f:Match("求代练"), "整词模式要求前后不是汉字，「求代练」不命中")
+    H.assertEqual(f:Match("代练"), "代练", "整词模式应命中完全相等的词")
+    H.assertEqual(f:Match("[代练]"), "代练", "整词模式应命中被符号包围的情况")
+
+    -- 包含模式（默认）才是拦「求代练」的那一个
+    local contains = KeywordFilter.New({ ["代练"] = { type = "包含" } })
+    H.assertEqual(contains:Match("求代练"), "代练", "包含模式应命中「求代练」")
+    H.assertEqual(contains:Match("代练师"), "代练", "包含模式应命中「代练师」")
 end
 
 local function testMatchAllReturnsEachKeywordOnce()
@@ -611,6 +635,7 @@ end
 testCaseInsensitive()
 testSubstringMatch()
 testWholeWordRejectsAdjacentHan()
+testWholeWordRejectsRealFalsePositive()
 testMatchAllReturnsEachKeywordOnce()
 testEmptyFilterNeverMatches()
 testBuiltInTypeDefault()
@@ -732,13 +757,17 @@ function KeywordFilter.New(keywords)
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            local entry = keywords[name]
-            self.entries[#self.entries + 1] = {
-                name = name,
-                lower = string.lower(name),
-                wholeWord = entry and entry.type == "整词",
-                isAlnum = name:match("^[%a%d]+$") ~= nil,
-            }
+            -- 空关键词名会让 string.find(text, "", 1, true) 恒真，
+            -- 也就是每条消息都会被拦——必须跳过。
+            if name ~= "" then
+                local entry = keywords[name]
+                self.entries[#self.entries + 1] = {
+                    name = name,
+                    lower = string.lower(name),
+                    wholeWord = entry and entry.type == "整词",
+                    isAlnum = name:match("^[%a%d]+$") ~= nil,
+                }
+            end
         end
     end
 
@@ -751,7 +780,10 @@ function KeywordFilter.New(keywords)
         if type(text) ~= "string" or text == "" then
             return nil
         end
-        return findFirst(self, text, string.lower(text))
+        -- findFirst 会带回匹配位置，这里只透出关键词名：
+        -- 否则调用方 table.insert(t, f:Match(x)) 会因参数个数不对报错。
+        local name = findFirst(self, text, string.lower(text))
+        return name
     end
 
     function self:MatchAll(text)
@@ -796,7 +828,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 46 项断言全部通过`，退出码 0。
+期望：`PASS: 57 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1314,7 +1346,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 70 项断言全部通过`，退出码 0。
+期望：`PASS: 81 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1689,7 +1721,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 93 项断言全部通过`，退出码 0。
+期望：`PASS: 104 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -3143,7 +3175,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 106 项断言全部通过`，退出码 0。（Task 4 结束时 93 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
+期望：`PASS: 117 项断言全部通过`，退出码 0。（Task 4 结束时 104 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
 
 - [ ] **Step 2: 静态检查**
 
