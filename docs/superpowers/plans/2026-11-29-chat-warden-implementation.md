@@ -289,6 +289,17 @@ local function testEnsureDefaultsHandlesNonTable()
     _G.ChatWardenDB = nil
 end
 
+local function testEnsureDefaultsKeepsExistingSave()
+    -- 入参非表但全局已有真实存档时，不能覆盖用户数据
+    local saved = { settings = { threshold = 33 }, keywords = { ["我的词"] = { type = "整词" } } }
+    _G.ChatWardenDB = saved
+    local db = Storage.EnsureDefaults(nil)
+    H.assertEqual(db, saved, "应复用已有的全局存档")
+    H.assertEqual(db.settings.threshold, 33, "已有设置不能被默认值覆盖")
+    H.assertNotNil(db.keywords["我的词"], "已有关键词不能被覆盖")
+    _G.ChatWardenDB = nil
+end
+
 testDefaultsAreFilled()
 testBuiltinKeywordsArePresent()
 testRemovedBuiltinStaysRemoved()
@@ -296,6 +307,7 @@ testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
 testGetDBCreatesMissingGlobal()
 testEnsureDefaultsHandlesNonTable()
+testEnsureDefaultsKeepsExistingSave()
 ```
 
 创建 `tests/run.lua`：
@@ -392,9 +404,15 @@ end
 
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
-        -- 全局不存在时创建并回写，保证「首次运行写入默认词表」这条链路不失效。
-        db = {}
-        _G.ChatWardenDB = db
+        -- 入参不是表时，优先复用已有的全局存档——直接新建会覆盖用户数据。
+        -- 只有全局也不存在时才创建并回写，保证「首次运行写入默认词表」这条链路不失效。
+        local existing = _G.ChatWardenDB
+        if type(existing) == "table" then
+            db = existing
+        else
+            db = {}
+            _G.ChatWardenDB = db
+        end
     end
 
     db.version = db.version or Storage.CURRENT_VERSION
@@ -510,7 +528,7 @@ local TEST_FILES = {
 }
 ```
 
-期望输出：`PASS: 29 项断言全部通过`，退出码 0。
+期望输出：`PASS: 32 项断言全部通过`，退出码 0。
 
 - [ ] **Step 8: 提交**
 
@@ -778,7 +796,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 43 项断言全部通过`，退出码 0。
+期望：`PASS: 46 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1296,7 +1314,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 67 项断言全部通过`，退出码 0。
+期望：`PASS: 70 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1671,7 +1689,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 90 项断言全部通过`，退出码 0。
+期望：`PASS: 93 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -3125,7 +3143,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 103 项断言全部通过`，退出码 0。（Task 4 结束时 90 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
+期望：`PASS: 106 项断言全部通过`，退出码 0。（Task 4 结束时 93 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
 
 - [ ] **Step 2: 静态检查**
 
