@@ -574,11 +574,37 @@ local function testCaseInsensitive()
     H.assertEqual(f:Match("求DAI练"), nil, "英文大写不应影响中文匹配")
     H.assertNotNil(f:Match("求代练"), "应命中「代练」")
 
-    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败
+    -- 大小写不敏感必须用 ASCII 关键词验证——纯中文的用例删掉 lower 也不会失败。
+    -- 关键词侧也要覆盖：用户添加的缩写常是大写（如 WTS），必须能匹配小写文本。
     local ascii = KeywordFilter.New({ ["spam"] = { type = "包含" } })
     H.assertEqual(ascii:Match("这里有SPAM广告"), "spam", "大写 ASCII 关键词应命中")
     H.assertEqual(ascii:Match("这里有spam广告"), "spam", "小写 ASCII 关键词应命中")
     H.assertEqual(ascii:Match("这里有Spam广告"), "spam", "混合大小写应命中")
+
+    local upper = KeywordFilter.New({ ["WTS"] = { type = "包含" } })
+    H.assertEqual(upper:Match("这里有wts广告"), "WTS", "大写关键词应匹配小写文本")
+    H.assertEqual(upper:Match("这里有WTS广告"), "WTS", "大写关键词应匹配大写文本")
+end
+
+local function testMatchReturnsExactlyOneValue()
+    local f = newFilter()
+    H.assertEqual(select("#", f:Match("求代练")), 1, "Match 命中时只应返回一个值")
+    H.assertEqual(select("#", f:Match("无关内容")), 1, "Match 未命中时也只应返回一个值")
+
+    -- 调用方常见的写法：直接塞进 table.insert，参数个数不对会报错
+    local collected = {}
+    table.insert(collected, f:Match("求代练"))
+    H.assertEqual(#collected, 1, "Match 的返回值应能直接传给 table.insert")
+end
+
+local function testEmptyAndBlankKeywordsAreSkipped()
+    local f = KeywordFilter.New({ [""] = { type = "包含" } })
+    H.assertTrue(f:IsEmpty(), "空关键词名应被跳过")
+    H.assertNil(f:Match("任意内容"), "空关键词名不应命中任何文本")
+
+    local blank = KeywordFilter.New({ ["   "] = { type = "包含" } })
+    H.assertTrue(blank:IsEmpty(), "纯空白关键词名应被跳过")
+    H.assertNil(blank:Match("任意 内容"), "纯空白关键词名不应命中任何文本")
 end
 
 local function testSubstringMatch()
@@ -633,6 +659,8 @@ local function testBuiltInTypeDefault()
 end
 
 testCaseInsensitive()
+testMatchReturnsExactlyOneValue()
+testEmptyAndBlankKeywordsAreSkipped()
 testSubstringMatch()
 testWholeWordRejectsAdjacentHan()
 testWholeWordRejectsRealFalsePositive()
@@ -757,9 +785,9 @@ function KeywordFilter.New(keywords)
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            -- 空关键词名会让 string.find(text, "", 1, true) 恒真，
+            -- 空关键词名（或纯空白名）会让 string.find(text, "", 1, true) 恒真，
             -- 也就是每条消息都会被拦——必须跳过。
-            if name ~= "" then
+            if name:match("^%s*$") == nil then
                 local entry = keywords[name]
                 self.entries[#self.entries + 1] = {
                     name = name,
@@ -828,7 +856,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 57 项断言全部通过`，退出码 0。
+期望：`PASS: 66 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1346,7 +1374,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 81 项断言全部通过`，退出码 0。
+期望：`PASS: 90 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1721,7 +1749,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 104 项断言全部通过`，退出码 0。
+期望：`PASS: 113 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -3175,7 +3203,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 117 项断言全部通过`，退出码 0。（Task 4 结束时 104 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
+期望：`PASS: 126 项断言全部通过`，退出码 0。（Task 4 结束时 113 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
 
 - [ ] **Step 2: 静态检查**
 
