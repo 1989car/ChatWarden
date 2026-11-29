@@ -6,6 +6,7 @@ local H = require("tests.harness")
 
 local TEST_FILES = {
     "tests.test_storage",
+    "tests.test_keywordfilter",
 }
 
 for _, name in ipairs(TEST_FILES) do

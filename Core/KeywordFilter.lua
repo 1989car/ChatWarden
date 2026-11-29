@@ -1,0 +1,159 @@
+-- 关键词匹配。纯逻辑：输入文本与关键词表，输出命中的关键词。
+local M = {}
+
+local KeywordFilter = M
+
+-- 判断一个 UTF-8 字节是否属于中日韩统一表意文字（三字节，首字节 0xE4..0xE9）
+local function isHanLeadByte(byte)
+    return byte ~= nil and byte >= 0xE4 and byte <= 0xE9
+end
+
+-- 判断位置 pos 处的字符是否为汉字。
+-- 汉字是 3 字节序列，首字节 0xE4..0xE9。
+-- pos 指向字符的首字节；若 pos 落在某字符的续字节上，向前找到它的首字节再判断。
+local function isHanAt(text, pos)
+    local byte = string.byte(text, pos)
+    if byte == nil then
+        return false
+    end
+    if byte < 0x80 then
+        return false                       -- ASCII 字符，一定不是汉字
+    end
+    if byte >= 0xC0 then
+        return isHanLeadByte(byte)         -- 首字节
+    end
+    local scan = pos
+    while scan >= 1 do
+        local b = string.byte(text, scan)
+        if b == nil or b < 0x80 or b >= 0xC0 then
+            break
+        end
+        scan = scan - 1
+    end
+    return isHanLeadByte(string.byte(text, scan))
+end
+
+-- 整词判定：匹配片段的前后不能紧邻「会延长该词」的字符。
+-- 汉字邻居一律 disqualify；ASCII 字母数字邻居只在关键词本身是字母数字时才 disqualify。
+local function isWholeWord(text, startPos, endPos, keywordIsAlnum)
+    local function disqualifies(neighborPos)
+        local neighbor = string.byte(text, neighborPos)
+        if neighbor == nil then
+            return false
+        end
+        if isHanAt(text, neighborPos) then
+            return true
+        end
+        if keywordIsAlnum then
+            local isAlnum = (neighbor >= 0x30 and neighbor <= 0x39)
+                or (neighbor >= 0x41 and neighbor <= 0x5A)
+                or (neighbor >= 0x61 and neighbor <= 0x7A)
+            return isAlnum
+        end
+        return false
+    end
+
+    if startPos > 1 and disqualifies(startPos - 1) then
+        return false
+    end
+    if disqualifies(endPos + 1) then
+        return false
+    end
+    return true
+end
+
+-- 找到首个命中，返回关键词名与结束位置
+local function findFirst(self, text, lowerText)
+    for i = 1, #self.entries do
+        local entry = self.entries[i]
+        local startPos = string.find(lowerText, entry.lower, 1, true)
+        if startPos then
+            local endPos = startPos + #entry.lower - 1
+            if entry.wholeWord and not isWholeWord(text, startPos, endPos, entry.isAlnum) then
+                -- 整词不成立时继续找下一个出现位置
+                local searchFrom = startPos + 1
+                while true do
+                    startPos = string.find(lowerText, entry.lower, searchFrom, true)
+                    if not startPos then
+                        break
+                    end
+                    endPos = startPos + #entry.lower - 1
+                    if isWholeWord(text, startPos, endPos, entry.isAlnum) then
+                        return entry.name, startPos, endPos
+                    end
+                    searchFrom = startPos + 1
+                end
+            else
+                return entry.name, startPos, endPos
+            end
+        end
+    end
+    return nil
+end
+
+function KeywordFilter.New(keywords)
+    local self = { entries = {} }
+    if type(keywords) == "table" then
+        -- 按键排序，保证 MatchAll 的顺序稳定
+        local names = {}
+        for name in pairs(keywords) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            local entry = keywords[name]
+            self.entries[#self.entries + 1] = {
+                name = name,
+                lower = string.lower(name),
+                wholeWord = entry and entry.type == "整词",
+                isAlnum = name:match("^[%a%d]+$") ~= nil,
+            }
+        end
+    end
+
+    -- 实例方法挂在实例上，调用形式为 matcher:Match(text)
+    function self:IsEmpty()
+        return #self.entries == 0
+    end
+
+    function self:Match(text)
+        if type(text) ~= "string" or text == "" then
+            return nil
+        end
+        return findFirst(self, text, string.lower(text))
+    end
+
+    function self:MatchAll(text)
+        local results = {}
+        if type(text) ~= "string" or text == "" then
+            return results
+        end
+        local lowerText = string.lower(text)
+        for i = 1, #self.entries do
+            local entry = self.entries[i]
+            local searchFrom = 1
+            while true do
+                local startPos = string.find(lowerText, entry.lower, searchFrom, true)
+                if not startPos then
+                    break
+                end
+                local endPos = startPos + #entry.lower - 1
+                if not entry.wholeWord or isWholeWord(text, startPos, endPos, entry.isAlnum) then
+                    results[#results + 1] = entry.name
+                    break
+                end
+                searchFrom = startPos + 1
+            end
+        end
+        return results
+    end
+
+    return self
+end
+
+local _, addonNS = ...
+if addonNS then
+    addonNS.KeywordFilter = M
+end
+
+return M

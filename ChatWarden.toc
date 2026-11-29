@@ -7,4 +7,5 @@
 ## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
 
 Core\Storage.lua
+Core\KeywordFilter.lua
 ChatWarden.lua
