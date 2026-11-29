@@ -1,8 +1,7 @@
 ---
 name: wow_addon_dev
-description: ChatWarden —— 魔兽世界插件项目（Lua 5.1）开发指南 / ChatWarden — World of Warcraft addon project (Lua 5.1) development guide
+description: ChatWarden —— 魔兽世界插件项目（Lua 5.1）开发指南
 ---
-
 
 ## 项目概述
 
@@ -41,6 +40,10 @@ ChatWarden 是一个魔兽世界（World of Warcraft）插件项目。
 - 遵守 Lua 5.1 语法与 WoW 沙箱限制（禁止 `io`、`os.execute`、`loadfile` 等不可用函数）
 - 事件驱动：优先使用事件注册/回调，避免 `OnUpdate` 轮询
 - 命名空间：使用 `local` 与插件私有表，避免污染全局命名空间
+- Forever（魔兽世界：无限，Interface 16001）专属：
+  - `.toc` 中写 `## Interface: 16001`；接口号的数值大小不代表 API 家族，不要套用 Retail 接口号做版本测试
+  - 版本/兼容检测以运行时 `select(4, GetBuildInfo())` 的第四返回值为准，发布前与客户端实际值核对
+  - 不杜撰 Forever 专属的项目 ID 或常量；无法唯一区分客户端时，采用分目标打包配置 + 运行时构建校验
 
 ## 文档规范
 
