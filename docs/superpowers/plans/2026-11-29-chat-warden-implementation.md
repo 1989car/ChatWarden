@@ -879,12 +879,14 @@ cd "D:/WOWinterface/ChatWarden" && git add Core/KeywordFilter.lua tests/test_key
 - Produces:
   - `ns.ScoreEngine.New()` → 引擎对象
   - `ns.ScoreEngine.SetConfig(engine, config)` → `config = { threshold = 10, halfLifeMinutes = 10, keywordCountsAsScore = true }`
-  - `ns.ScoreEngine.Evaluate(engine, entry, message, now)` → 结果表 `{ score = number, blocked = boolean, signals = { {kind=, points=}, ... } }`
-    - `entry`：该玩家的评分记录 `{ score = number, updated = number, recentTexts = { [text] = count }, recentTimes = { 秒级时间戳, ... }, reasons = { [kind] = true } }`
+  - `ns.ScoreEngine.Evaluate(engine, entry, message, now)` → 结果表 `{ score = number, blocked = boolean, signals = { {kind=, points=}, ... }, applied = number, capped = boolean, entry = table }`
+    - `entry`：该玩家的评分记录 `{ score = number, updated = number, recentTexts = { [text] = { count = 次数, last = 时间戳 } }, recentTimes = { 秒级时间戳, ... }, reasons = { [kind] = true } }`
+      （`recentTexts` 的值是 `{ count, last }` 两字段的表；读到旧版存档里的扁平数字值时会被就地升级）
     - `message`：`{ text = string, keywordHit = boolean }`
     - `now`：秒级时间戳（由调用方传入）
+    - `signals[i].points` 是该信号的**名义分值**（与规格表一致）；`applied` 才是本条实际计入的分值（单条封顶 5 分），`capped` 表示是否因封顶被压缩。
   - `ns.ScoreEngine.DecayedScore(engine, entry, now)` → 衰减后的分值（不改 entry）
-  - `ns.ScoreEngine.NORMALIZE_SIGNALS` → 各信号的归一化后的关键字（供测试与展示复用）
+  - `ns.ScoreEngine.SIGNAL_KINDS` → 全部信号种类的集合（`{ repeatContent = true, ... }`）。**Core 层不持有中文显示名**——显示名在 `API/Locale.lua` 的 `SIGNAL_NAMES`。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1051,12 +1053,166 @@ local function testScoreCapsAtHundred()
     local entry = newEntry()
     entry.score = 99
     entry.updated = 1000
+    -- 必须始终传入同一个 entry（不是 Evaluate 的返回值），
+    -- 否则每次迭代都拿到一张新的空记录，重复信号永远不累积，测不到上限。
+    local result
     for i = 1, 20 do
-        entry = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + i)
+        result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1000 + i)
     end
-    H.assertTrue(entry.score <= 100, "分值不应超过 100")
+    H.assertEqual(entry.score, 100, "分值应被压在 100 上限")
+    H.assertTrue(result.score <= 100, "返回值也不应超过 100")
+
+    -- 继续发消息仍不应突破上限
+    ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1021)
+    H.assertEqual(entry.score, 100, "继续触发也不应突破 100 上限")
 end
 
+local function testSignalPointsMatchSpec()
+    -- 规格表里的名义分值必须精确成立，而不只是「大于 0」
+    local function pointsFor(kind, text, keywordHit)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = keywordHit }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == kind then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(pointsFor("contact", "加QQ 123456789", false), 5, "垃圾联系方式名义分值 5")
+    H.assertEqual(pointsFor("link", "详见 http://example.com", false), 3, "链接名义分值 3")
+    H.assertEqual(pointsFor("keyword", "代练", true), 1, "关键词命中名义分值 1")
+end
+
+local function testSignalsKeepNominalPointsWhenCapped()
+    local e = newEngine()
+    local entry = newEntry()
+    local result = ScoreEngine.Evaluate(e, entry,
+        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordHit = true }, 1000)
+    H.assertEqual(result.applied, 5, "单条实际计入的分值应为 5")
+    H.assertTrue(result.capped, "应标记为被封顶")
+    -- 名义分值保持与规格表一致，不被压缩成小数
+    local seen = {}
+    for _, signal in ipairs(result.signals) do
+        seen[signal.kind] = signal.points
+    end
+    H.assertEqual(seen.contact, 5, "联系方式的名义分值应为 5（不是被压缩后的小数）")
+    H.assertEqual(seen.link, 3, "链接的名义分值应为 3")
+end
+
+local function testRepeatWindowExpires()
+    local e = newEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
+    -- 超过 10 分钟（600 秒）后，同一文本不再算重复
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 601)
+    local repeatPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "repeatContent" then repeatPoints = signal.points end
+    end
+    H.assertEqual(repeatPoints, 0, "超过 10 分钟后不再算重复内容")
+end
+
+local function testFloodWindowExpires()
+    local e = newEngine()
+    local entry = newEntry()
+    -- 10 秒窗口内连发 6 条
+    for i = 1, 6 do
+        ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordHit = false }, 1000 + i)
+    end
+    -- 间隔超过 10 秒后，窗口内的记录应被清空，不再触发刷屏
+    local result = ScoreEngine.Evaluate(e, entry, { text = "消息7", keywordHit = false }, 1000 + 100)
+    local floodPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "floodRate" then floodPoints = signal.points end
+    end
+    H.assertEqual(floodPoints, 0, "超过 10 秒后刷屏窗口应失效")
+end
+
+local function testRecoveryWhenScoreFallsBelowThreshold()
+    local e = newEngine()
+    local entry = newEntry()
+    entry.score = 12
+    entry.updated = 1000
+    local blocked = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    H.assertTrue(blocked.blocked, "超过阈值时应被屏蔽")
+
+    -- 一个半衰期后，分值减半到 6，低于阈值 10，应自动恢复
+    local later = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000 + 600)
+    H.assertFalse(later.blocked, "分值衰减到阈值以下后应自动恢复")
+end
+
+local function testRecentTextWindowIsCapped()
+    local e = newEngine()
+    local entry = newEntry()
+    -- 发送 15 条不同文本，超过 10 条的记忆上限
+    for i = 1, 15 do
+        ScoreEngine.Evaluate(e, entry, { text = "文本" .. i, keywordHit = false }, 1000 + i)
+    end
+    local count = 0
+    for _ in pairs(entry.recentTexts) do
+        count = count + 1
+    end
+    H.assertTrue(count <= 10, "记住的最近文本不应超过 10 条")
+end
+
+local function testLongDigitRunDetected()
+    -- 只有长数字串、没有 qq/微信 等其它特征——用来单独验证「6 位及以上数字串」这条规则。
+    -- 注意末尾不能加 %f[%D] frontier：加了之后只匹配「恰好 6 位」，
+    -- 真实的 8~10 位 QQ 号反而匹配不到。
+    local function pointsFor(text)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == "contact" then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(pointsFor("87654321"), 5, "8 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("1234567890"), 5, "10 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("我的号码是87654321"), 5, "句中的 8 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("13812345678"), 5, "11 位手机号应判为联系方式")
+    H.assertEqual(pointsFor("12345"), 0, "5 位数字不算长数字串")
+end
+
+local function testRepeatWithinWindowCounts()
+    -- 10 分钟以内仍算重复——用来钉住 REPEAT_WINDOW = 600 这个常量
+    local e = newEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 300)
+    local repeatPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "repeatContent" then repeatPoints = signal.points end
+    end
+    H.assertEqual(repeatPoints, 2, "10 分钟以内重复应得 2 分")
+end
+
+local function testShortEnglishWordsAreNotGarbage()
+    -- 普通英文短词不是乱码——否则玩家发 5 条「ok」就会被误判并屏蔽
+    local function garbagePoints(text)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == "garbage" then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(garbagePoints("ok"), 0, "「ok」不应判为乱码")
+    H.assertEqual(garbagePoints("hi"), 0, "「hi」不应判为乱码")
+    H.assertEqual(garbagePoints("gg"), 0, "「gg」不应判为乱码")
+    H.assertEqual(garbagePoints("lol"), 0, "「lol」不应判为乱码")
+    H.assertEqual(garbagePoints("asdfgh"), 2, "「asdfgh」应判为乱码")
+    H.assertEqual(garbagePoints("a1b2c3"), 2, "「a1b2c3」应判为乱码")
+end
+
+testLongDigitRunDetected()
+testRepeatWithinWindowCounts()
+testShortEnglishWordsAreNotGarbage()
 testContactInfoScores()
 testSingleMessageCapsAtFive()
 testLinkScores()
@@ -1070,6 +1226,12 @@ testNotBlockedBelowThreshold()
 testScoreAtThresholdBlocks()
 testKeywordHitOnlyCountsWhenEnabled()
 testScoreCapsAtHundred()
+testSignalPointsMatchSpec()
+testSignalsKeepNominalPointsWhenCapped()
+testRepeatWindowExpires()
+testFloodWindowExpires()
+testRecoveryWhenScoreFallsBelowThreshold()
+testRecentTextWindowIsCapped()
 ```
 
 > 注意：`testScoreCapsAtHundred` 里 `Evaluate` 返回的是结果表而非 entry，实现时要保证 `result.score` 与 `entry.score` 同步更新，或在测试里改用 `result.score`。上面的写法假定 `Evaluate` 会就地更新 `entry`，实现时必须满足这一点（见 Step 3）。
@@ -1090,13 +1252,15 @@ local M = {}
 
 local ScoreEngine = M
 
-ScoreEngine.NORMALIZE_SIGNALS = {
-    repeatContent = "重复内容",
-    floodRate = "刷屏速率",
-    contact = "垃圾联系方式",
-    link = "链接",
-    garbage = "无意义字符",
-    keyword = "关键词命中",
+-- Core 层不持有界面文本（约束：界面文本集中在 API/Locale.lua），
+-- 这里只导出信号「种类」的集合；中文显示名在 API/Locale.lua 的 SIGNAL_NAMES。
+ScoreEngine.SIGNAL_KINDS = {
+    repeatContent = true,
+    floodRate = true,
+    contact = true,
+    link = true,
+    garbage = true,
+    keyword = true,
 }
 
 local MAX_SCORE = 100
@@ -1152,10 +1316,12 @@ local function detectContact(text)
     if string.find(text, "威信") then return true end
     if string.find(lower, "加v", 1, true) then return true end
     if string.find(lower, "wx", 1, true) then return true end
-    -- 手机号：1 开头共 11 位
-    if string.find(lower, "%f[%d]1[3-9]%d%d%d%d%d%d%d%d%d%f[%D]") then return true end
-    -- 纯长数字串（6 位以上）
-    if string.find(lower, "%f[%d]%d%d%d%d%d%d%f[%D]") then return true end
+    -- 手机号：1 开头共 11 位。注意末尾**不能**加 %f[%D] frontier——
+    -- 那会要求第 11 位后面紧跟非数字，导致 12 位以上的号码反而漏判。
+    if string.find(lower, "%f[%d]1[3-9]%d%d%d%d%d%d%d%d%d") then return true end
+    -- 纯长数字串（6 位及以上）。同样不能加末尾 frontier——
+    -- 加了之后只匹配「恰好 6 位」，真实的 8~10 位 QQ 号反而匹配不到。
+    if string.find(lower, "%f[%d]%d%d%d%d%d%d") then return true end
     -- 邮箱
     if string.find(lower, "[%w%.%-_]+@[%w%.%-_]+%.%a+") then return true end
     return false
@@ -1209,13 +1375,18 @@ local function detectGarbage(text)
     -- 乱码短消息：只有「不含汉字」且「字母数字混杂」或「全小写字母」才算乱码。
     -- 注意不能仅用「长度 <= 3」判断——"代练"、"好的"、"消息1" 都是正常中文短消息。
     local charCount = countChars(text)
+    -- 乱码短消息：只有「不含汉字」且「字母数字混杂」或「较长的小写字母串」才算乱码。
+    -- 注意不能仅用「长度 <= 3」判断——"代练"、"好的"、"消息1" 都是正常中文短消息。
+    -- 纯小写分支要求至少 4 个字符：否则 "ok"、"hi"、"gg"、"lol" 这类普通英文词
+    -- 也会被判成乱码，攒够 5 条就会误伤正常玩家。
+    local charCount = countChars(text)
     if charCount >= 2 and charCount <= 6 and not string.find(text, "[\128-\255]") then
         local hasLetter = string.find(text, "%a") ~= nil
         local hasDigit = string.find(text, "%d") ~= nil
         if hasLetter and hasDigit then
             return true                      -- 如 "a1b2c3"
         end
-        if hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
+        if charCount >= 4 and hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
             return true                      -- 如 "asdfgh"
         end
     end
@@ -1235,17 +1406,28 @@ function ScoreEngine.DecayedScore(engine, entry, now)
     if elapsed <= 0 then
         return score
     end
-    local halfLife = math.max(engine.config.halfLifeMinutes, 0.01) * 60
+    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 10, 0.01) * 60
     return score * (0.5 ^ (elapsed / halfLife))
 end
 
 function ScoreEngine.Evaluate(engine, entry, message, now)
+    if engine.config == nil then
+        engine.config = copyConfig(nil)
+    end
     if type(entry) ~= "table" then
         entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
     end
     entry.recentTexts = entry.recentTexts or {}
     entry.recentTimes = entry.recentTimes or {}
     entry.reasons = entry.reasons or {}
+
+    -- 存档里的 recentTexts 可能是旧版本的扁平结构（{ [text] = count }）。
+    -- 遇到非表值就当作一条新的记录重建，避免 info.count 取值报错。
+    for key, value in pairs(entry.recentTexts) do
+        if type(value) ~= "table" then
+            entry.recentTexts[key] = { count = value, last = entry.updated or now }
+        end
+    end
 
     local text = type(message) == "table" and message.text or ""
     local normalized = normalizeText(text)
@@ -1305,18 +1487,17 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         addSignal("keyword", 1)
     end
 
-    -- 4) 单条消息合计封顶 5 分
-    local total = 0
+    -- 4) 单条消息合计封顶 5 分。
+    -- signals 里保留每个信号的「名义分值」（与规格表一致），
+    -- 只有实际计入分值的合计被压缩到 5 分——否则过滤信息 tab 会显示
+    -- 「垃圾联系方式 3.57 分」这种与规格表对不上的小数。
+    local nominal = 0
     for i = 1, #signals do
-        total = total + signals[i].points
+        nominal = nominal + signals[i].points
     end
-    if total > MAX_SINGLE_MESSAGE_POINTS then
-        local scale = MAX_SINGLE_MESSAGE_POINTS / total
-        for i = 1, #signals do
-            signals[i].points = signals[i].points * scale
-        end
-        total = MAX_SINGLE_MESSAGE_POINTS
-    end
+    local capped = nominal > MAX_SINGLE_MESSAGE_POINTS
+    local applied = capped and MAX_SINGLE_MESSAGE_POINTS or nominal
+    local total = applied
 
     score = score + total
     if score > MAX_SCORE then
@@ -1355,6 +1536,9 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         score = score,
         blocked = score >= engine.config.threshold,
         signals = signals,
+        applied = applied,     -- 本条实际计入的分值（已封顶）
+        capped = capped,       -- 是否因单条封顶而被压缩
+        entry = entry,         -- 就地更新后的评分记录（调用方可取用）
     }
 end
 
@@ -1374,7 +1558,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 90 项断言全部通过`，退出码 0。
+期望：`PASS: 116 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1749,7 +1933,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 113 项断言全部通过`，退出码 0。
+期望：`PASS: 139 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -1880,6 +2064,17 @@ L.LIST_REASON_FORMAT = "触发：%s"
 
 L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
 L.CONTEXT_ADD_KEYWORD = "加入关键词"
+
+-- 评分信号的中文显示名。Core 层只导出信号种类（ns.ScoreEngine.SIGNAL_KINDS），
+-- 显示名集中在这里——符合「界面文本集中在 API/Locale.lua」的约束。
+L.SIGNAL_NAMES = {
+    repeatContent = "重复内容",
+    floodRate = "刷屏速率",
+    contact = "垃圾联系方式",
+    link = "链接",
+    garbage = "无意义字符",
+    keyword = "关键词命中",
+}
 
 -- 斜杠命令
 L.SLASH_STATUS = "当前生效的设置与评分概览已输出。"
@@ -2936,7 +3131,7 @@ function SettingsPanel.RebuildLists()
     for i, item in ipairs(list) do
         local reasonNames = {}
         for kind in pairs(item.reasons or {}) do
-            reasonNames[#reasonNames + 1] = ns.ScoreEngine.NORMALIZE_SIGNALS[kind] or kind
+            reasonNames[#reasonNames + 1] = ns.Locale.SIGNAL_NAMES[kind] or kind
         end
         table.sort(reasonNames)
         local rightText = string.format(L.LIST_SCORE_FORMAT, "", item.score)
@@ -3203,7 +3398,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 126 项断言全部通过`，退出码 0。（Task 4 结束时 113 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
+期望：`PASS: 152 项断言全部通过`，退出码 0。（Task 4 结束时 139 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
 
 - [ ] **Step 2: 静态检查**
 
