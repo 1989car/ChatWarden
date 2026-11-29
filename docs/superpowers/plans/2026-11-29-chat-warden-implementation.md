@@ -510,7 +510,7 @@ local TEST_FILES = {
 }
 ```
 
-期望输出：`PASS: 28 项断言全部通过`，退出码 0。
+期望输出：`PASS: 29 项断言全部通过`，退出码 0。
 
 - [ ] **Step 8: 提交**
 
@@ -778,7 +778,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 42 项断言全部通过`，退出码 0。
+期望：`PASS: 43 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1296,7 +1296,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 66 项断言全部通过`，退出码 0。
+期望：`PASS: 67 项断言全部通过`，退出码 0。
 
 - [ ] **Step 5: 提交**
 
@@ -1671,7 +1671,7 @@ return M
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 102 项断言全部通过`，退出码 0。
+期望：`PASS: 90 项断言全部通过`，退出码 0。
 
 - [ ] **Step 6: 提交**
 
@@ -3125,7 +3125,7 @@ cd "D:/WOWinterface/ChatWarden" && git add ChatWarden.lua && git commit -m "feat
 cd "D:/WOWinterface/ChatWarden" && "D:/Dev/lua-5.1.5_Win64_bin/lua5.1.exe" tests/run.lua
 ```
 
-期望：`PASS: 107 项断言全部通过`，退出码 0。（102 项 Core 断言 + 5 项 ChatHook 断言）
+期望：`PASS: 103 项断言全部通过`，退出码 0。（Task 4 结束时 90 项 Core 断言 + 5 项 ChatHook 断言 + Task 5 新增项）
 
 - [ ] **Step 2: 静态检查**
 
