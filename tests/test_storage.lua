@@ -54,6 +54,29 @@ local function testCopyDefaultsReturnsFreshTable()
     local b = Storage.CopyDefaults()
     a.threshold = 99
     H.assertEqual(b.threshold, 10, "CopyDefaults 每次应返回新表")
+
+    -- 嵌套表也必须独立，否则改一份会污染另一份
+    a.channels.general = false
+    H.assertEqual(b.channels.general, true, "CopyDefaults 的嵌套 channels 表也应是独立副本")
+    H.assertEqual(Storage.CopyDefaults().channels.general, true, "模块级默认值不应被外部改写")
+end
+
+local function testGetDBCreatesMissingGlobal()
+    _G.ChatWardenDB = nil
+    local db = Storage.GetDB()
+    H.assertNotNil(db, "全局缺席时 GetDB 应创建存档表")
+    H.assertEqual(_G.ChatWardenDB, db, "GetDB 创建的表应回写到全局")
+    Storage.EnsureDefaults(db)
+    H.assertNotNil(db.keywords["代练"], "全局缺席时也应写入默认词表")
+    _G.ChatWardenDB = nil
+end
+
+local function testEnsureDefaultsHandlesNonTable()
+    local db = Storage.EnsureDefaults(nil)
+    H.assertNotNil(db, "EnsureDefaults 传入非表时应返回一张表")
+    H.assertEqual(_G.ChatWardenDB, db, "EnsureDefaults 应把补齐后的表回写到全局")
+    H.assertNotNil(db.keywords["代练"], "非表入参也应写入默认词表")
+    _G.ChatWardenDB = nil
 end
 
 testDefaultsAreFilled()
@@ -61,3 +84,5 @@ testBuiltinKeywordsArePresent()
 testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
+testGetDBCreatesMissingGlobal()
+testEnsureDefaultsHandlesNonTable()

@@ -6,6 +6,5 @@
 ## SavedVariables: ChatWardenDB
 ## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
 
-Core\Locale.lua
 Core\Storage.lua
 ChatWarden.lua

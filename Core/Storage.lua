@@ -5,6 +5,7 @@ local Storage = M
 
 Storage.CURRENT_VERSION = 1
 
+-- 只读：消费方不得修改本数组，否则会污染模块状态
 Storage.BUILTIN_KEYWORDS = {
     "代练", "代打", "带本", "带刷", "工作室", "脚本", "外挂",
     "秒团", "拉人", "招募", "收徒", "出售", "代售", "私聊我",
@@ -50,7 +51,9 @@ end
 
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
-        return Storage.EnsureDefaults({})
+        -- 全局不存在时创建并回写，保证「首次运行写入默认词表」这条链路不失效。
+        db = {}
+        _G.ChatWardenDB = db
     end
 
     db.version = db.version or Storage.CURRENT_VERSION
@@ -100,7 +103,15 @@ function Storage.EnsureDefaults(db)
 end
 
 function Storage.GetDB()
-    return _G.ChatWardenDB
+    -- 客户端通常会在插件代码执行前创建 ChatWardenDB 全局；
+    -- 但本客户端早期版本有过「写入但未恢复」的报告，所以这里兜住全局缺席的情况，
+    -- 否则整条「读盘→补默认→写回」链路会静默失效。
+    local db = _G.ChatWardenDB
+    if type(db) ~= "table" then
+        db = {}
+        _G.ChatWardenDB = db
+    end
+    return db
 end
 
 local _, addonNS = ...
