@@ -458,35 +458,11 @@ return M
 
 Core\Locale.lua
 Core\Storage.lua
-Core\KeywordFilter.lua
-Core\ScoreEngine.lua
-Core\Policy.lua
-Core\Blacklist.lua
-API\Locale.lua
-API\ChatHook.lua
-API\ScoreStore.lua
-API\FilteredTab.lua
-API\SettingsPanel.lua
 ChatWarden.lua
 ```
 
-> 后续任务会往 `.toc` 里追加文件行，本任务先只列出已存在的文件，缺失的文件会在 `check` 时报错——因此同时创建其余文件的空壳，或在后续任务里逐步补齐。**推荐做法**：本任务只写已完成的四个文件行，其余在对应任务里追加。
-
-因此本任务的 `.toc` 实际内容为：
-
-```
-## Interface: 16001
-## Title: ChatWarden
-## Author: Oishi
-## Version: 0.1.0
-## Notes: 聊天过滤插件：关键词过滤、自动评分屏蔽、黑名单、过滤信息 tab
-## SavedVariables: ChatWardenDB
-## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
-
-Core\Locale.lua
-Core\Storage.lua
-ChatWarden.lua
-```
+> 后续任务会往 `.toc` 里追加自己创建的文件行。本任务只列出已存在的文件——
+> 缺失的文件会让 `check` 报「.toc 行指向不存在的文件」。
 
 - [ ] **Step 6: 创建 `ChatWarden.lua`（引导骨架）**
 
@@ -1702,7 +1678,8 @@ cd "D:/WOWinterface/ChatWarden" && git add Core/Policy.lua Core/Blacklist.lua te
   - `ns.ChatHook.Enable()` → 注册过滤器
   - `ns.ChatHook.Disable()` → 注销过滤器
   - `ns.ChatHook.IsEnabled()` → `boolean`
-  - `ns.ChatHook.OnDecision(callback)` → 设置判定回调 `callback(decision)`，`decision = { blocked = bool, reason = string, sender = string, text = string, kind = string, score = number }`。`ns.ChatHook` 在过滤前调用它，供 `FilteredTab` 与 `ScoreStore` 使用。
+  - `ns.ChatHook.OnDecision(callback)` → **追加**一个判定监听者 `callback(decision)`，`decision = { blocked = bool, reason = string, sender = string, text = string, kind = string, score = number }`。支持多个监听者，互不覆盖；`ns.ChatHook` 在过滤前逐个调用它们（每个都用 `pcall` 包裹，出错不影响其它监听者）。
+  - `ns.ChatHook.NotifyDecisions(decision)` → 手动派发一次判定给所有监听者（内部使用，一般不直接调用）
   - `ns.ChatHook.Now()` → 当前秒级时间戳（`GetTime()` 封装，便于测试替换）
   - `ns.Locale` → 全部界面文本表
 
@@ -1853,7 +1830,6 @@ local FILTER_EVENTS = {
 }
 
 local registered = false
-local decisionCallback = nil
 local seenKeys = {}
 local seenOrder = {}
 local SEEN_LIMIT = 200
@@ -1993,8 +1969,21 @@ local function buildDecision(db, settings, kind, senderKey, displayName, text, l
     return nil
 end
 
+-- 判定回调可以有多个监听者（过滤信息 tab、评分持久化都要收到），
+-- 因此这里用数组保存，而不是单个变量——否则后注册的会覆盖先注册的。
+local decisionCallbacks = {}
+
 function ChatHook.OnDecision(callback)
-    decisionCallback = callback
+    decisionCallbacks[#decisionCallbacks + 1] = callback
+end
+
+function ChatHook.NotifyDecisions(decision)
+    for i = 1, #decisionCallbacks do
+        local ok, err = pcall(decisionCallbacks[i], decision)
+        if not ok then
+            print(string.format(ns.Locale.PLUGIN_ERROR, tostring(err)))
+        end
+    end
 end
 
 function ChatHook.IsEnabled()
@@ -2036,10 +2025,8 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     end
 
     local decision = buildDecision(db, settings, kind, senderKey, displayName, text, arg11, now)
-    if decision and decisionCallback then
-        decisionCallback(decision)
-    end
     if decision then
+        ChatHook.NotifyDecisions(decision)
         return true
     end
 end
@@ -2471,42 +2458,9 @@ end
     end)
 ```
 
-> 注意：`ns.ScoreStore.Start()` 也会调用 `ns.ChatHook.OnDecision(...)`。`OnDecision` 目前只保存一个回调，会互相覆盖。**修正**：把 `ChatHook.OnDecision` 改为支持多个回调。
-
-在 `API/ChatHook.lua` 中把回调部分改为：
-
-```lua
-local decisionCallbacks = {}
-
-function ChatHook.OnDecision(callback)
-    decisionCallbacks[#decisionCallbacks + 1] = callback
-end
-
-function ChatHook.NotifyDecisions(decision)
-    for i = 1, #decisionCallbacks do
-        local ok, err = pcall(decisionCallbacks[i], decision)
-        if not ok then
-            print(string.format(ns.Locale.PLUGIN_ERROR, tostring(err)))
-        end
-    end
-end
-```
-
-并把 `onChatEvent` 里的：
-
-```lua
-    if decision and decisionCallback then
-        decisionCallback(decision)
-    end
-```
-
-改为：
-
-```lua
-    if decision then
-        ChatHook.NotifyDecisions(decision)
-    end
-```
+> `ns.ScoreStore.Start()` 也会调用 `ns.ChatHook.OnDecision(...)`。
+> `OnDecision` 支持多个监听者（Task 5 已实现为 `decisionCallbacks` 数组），
+> 因此两处注册互不覆盖。
 
 - [ ] **Step 3: 静态检查**
 
