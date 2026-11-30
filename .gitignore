@@ -1,1 +1,21 @@
-/wow-ui-source-forever
+# 魔兽世界客户端 UI 源码（本地参考，不随插件发布）
+/wow-ui-source-forever/
+
+# 本地工作流状态与临时产物
+/.superpowers/
+/.screenshots/
+/tmp/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
+
+# 日志与备份
+*.log
+*.tmp
+*.bak
