@@ -48,6 +48,13 @@ local function testExactOnlyDoesNotExpandFullName()
     H.assertFalse(b:Contains("张三-乙"), "精确模式下完整名不跨 realm")
 end
 
+local function testKeysAreTrimmedOnConstruction()
+    -- 录入时带了首尾空白（复制粘贴常见），查询侧会 trim，存储侧也必须 trim，
+    -- 否则条目光鲜地躺在列表里却永远不生效。
+    local b = Blacklist.New({ [" 张三-甲 "] = { name = "张三" } }, { exactOnly = true })
+    H.assertTrue(b:Contains("张三-甲"), "存储侧的键应去掉首尾空白")
+end
+
 testContainsExact()
 testCrossRealmPrefix()
 testFullNameOnlyMatchesExactRealm()
@@ -55,3 +62,4 @@ testAddAndRemove()
 testListReturnsEntries()
 testExactOnlyDoesNotMatchOtherRealm()
 testExactOnlyDoesNotExpandFullName()
+testKeysAreTrimmedOnConstruction()

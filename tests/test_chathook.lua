@@ -95,6 +95,15 @@ local function testResolvePlayerVerdictOrdersLists()
     H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "王五-甲"), "inspect", "都不命中应继续检查")
 end
 
+local function testWhitelistExactOnlyAcrossRealm()
+    -- 白名单只填角色名时不能放行带 realm 的同名玩家：
+    -- 这条是「白名单退化成跨服放行」的唯一回归护栏，删掉 exactOnly 必须让它变红。
+    local db = { blacklist = {}, whitelist = { ["张三"] = { name = "张三" } } }
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "张三-凤凰之神"), "inspect",
+        "白名单只填角色名时不应放行带 realm 的发送者")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "张三"), "allow", "完全相同的键应放行")
+end
+
 -- ---------- 判定构造 ----------
 
 local function decisionSettings()
@@ -148,6 +157,14 @@ local function testScoreThresholdProducesDecision()
     H.assertEqual(decision.reasonKey, "score", "计分词导致的拦截原因应为分值")
 end
 
+local function testScoreOnlyHitRecordsDisplayName()
+    -- 只被计分词命中的玩家不会产生拦截决定，评分列表里若不写显示名，
+    -- 就会显示小写完整名。改成 7 个高频计分词后这条路径会被大量触发。
+    local db = { keywords = keywords(), scores = {} }
+    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "公会招募", 1000)
+    H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被计分词命中的玩家也应记录显示名")
+end
+
 testDedupeKeyPrefersLineID()
 testDedupeKeyIncludesChannel()
 testDedupeKeyDiffersByChannel()
@@ -157,6 +174,8 @@ testEvaluateKeywordsSplitsByAction()
 testEvaluateKeywordsTakesMaxWeight()
 testKeywordsDisabledAddsNoPoints()
 testResolvePlayerVerdictOrdersLists()
+testWhitelistExactOnlyAcrossRealm()
 testBlockedMessageStillScores()
 testKeywordPointsRespectGlobalSwitch()
 testScoreThresholdProducesDecision()
+testScoreOnlyHitRecordsDisplayName()

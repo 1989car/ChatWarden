@@ -22,10 +22,15 @@ function Blacklist.New(blacklistTable, options)
     }
     if type(blacklistTable) == "table" then
         for key, value in pairs(blacklistTable) do
-            self.entries[string.lower(key)] = {
-                key = string.lower(key),
-                name = (type(value) == "table" and value.name) or key,
-            }
+            -- 与查询侧用同一套归一化：录入时带的首尾空白必须先去掉，
+            -- 否则条目会留在列表里却永远匹配不上。
+            local normalized = normalizeKey(key)
+            if normalized then
+                self.entries[normalized] = {
+                    key = normalized,
+                    name = (type(value) == "table" and value.name) or key,
+                }
+            end
         end
     end
 

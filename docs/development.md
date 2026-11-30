@@ -21,7 +21,7 @@ lua5.1 tests/run.lua
 
 期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
 
-测试只覆盖能脱游戏运行的部分：`Core/` 五个模块加上 `API/ChatHook.lua` 的 `DedupeKey`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件。
+测试只覆盖能脱游戏运行的部分：`Core/` 五个模块，加上 `API/ChatHook.lua` 的 `DedupeKey`、`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
 
 ## 静态检查
 

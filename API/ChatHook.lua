@@ -213,6 +213,9 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
         result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, keywordPoints = keywordPoints }, now)
+        -- 只被计分词命中的消息不会产生拦截决定，评分列表的显示名只能在这里补，
+        -- 否则列表里会出现小写完整名。
+        entry.displayName = displayName
         db.scores[senderKey] = entry
     end
 

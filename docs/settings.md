@@ -9,8 +9,8 @@
 | 设置项 | 键名 | 默认值 | 作用 | 代码位置 |
 | --- | --- | --- | --- | --- |
 | 启用插件 | `enabled` | 开 | 总开关。关闭时注销全部聊天过滤器，不拦截任何消息 | `API/SettingsPanel.lua` 的 `registerToggle`，`API/ChatHook.lua` 的 `Enable`/`Disable` |
-| 启用关键词过滤 | `keywordEnabled` | 开 | 是否用关键词列表拦截消息 | `API/ChatHook.lua` 的 `buildDecision` |
-| 启用自动评分 | `scoreEnabled` | 开 | 是否对消息累加评分并按阈值拦截 | `API/ChatHook.lua` 的 `buildDecision` |
+| 启用关键词过滤 | `keywordEnabled` | 开 | 是否启用整个关键词阶段：关闭后关键词既不拦截也不计分，其它评分信号照常 | `API/ChatHook.lua` 的 `EvaluateKeywords` |
+| 启用自动评分 | `scoreEnabled` | 开 | 是否对消息累加评分并按阈值拦截 | `API/ChatHook.lua` 的 `BuildDecision` |
 | 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
 | 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分。作用于所有受检频道（综合、其它区域、自定义频道、说、喊、密语），公共频道同样豁免 | `Core/Policy.lua` 的 `ShouldInspect` |
 | 关键词命中计入评分 | `keywordCountsAsScore` | 开 | 被 `block` 关键词拦截的消息是否也给发送者 +1 分；`score` 词始终按权重计分 | `API/ChatHook.lua` 的 `BuildDecision` |
@@ -78,4 +78,4 @@
 
 ## 右键菜单
 
-在任意聊天窗口里对玩家名点右键，可直接「加入黑名单」或「加入关键词」，写入后立即生效，设置面板的列表同步刷新。
+在任意聊天窗口里对玩家名点右键，可直接「加入黑名单」「加入白名单」或「加入关键词」，写入后立即生效，设置面板的列表同步刷新。
