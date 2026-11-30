@@ -14,8 +14,12 @@ local function normalizeKey(name)
     return string.lower(trimmed)
 end
 
-function Blacklist.New(blacklistTable)
-    local self = { entries = {} }
+function Blacklist.New(blacklistTable, options)
+    local self = {
+        entries = {},
+        -- exactOnly 供白名单使用：只认完全相同的键，不做跨 realm 前缀扩展。
+        exactOnly = options and options.exactOnly and true or false,
+    }
     if type(blacklistTable) == "table" then
         for key, value in pairs(blacklistTable) do
             self.entries[string.lower(key)] = {
@@ -33,6 +37,9 @@ function Blacklist.New(blacklistTable)
         end
         if self.entries[key] then
             return true
+        end
+        if self.exactOnly then
+            return false
         end
 
         local dash = string.find(key, "-", 1, true)

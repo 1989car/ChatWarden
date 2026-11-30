@@ -36,8 +36,22 @@ local function testListReturnsEntries()
     H.assertEqual(#list, 2, "列表应有两项")
 end
 
+local function testExactOnlyDoesNotMatchOtherRealm()
+    local b = Blacklist.New({ ["张三"] = { name = "张三" } }, { exactOnly = true })
+    H.assertTrue(b:Contains("张三"), "完全相同的键应命中")
+    H.assertFalse(b:Contains("张三-甲"), "精确模式下不应按前缀命中其它 realm")
+    H.assertFalse(b:Contains("张三-乙"), "精确模式下不应按前缀命中其它 realm")
+end
+
+local function testExactOnlyDoesNotExpandFullName()
+    local b = Blacklist.New({ ["张三-甲"] = { name = "张三" } }, { exactOnly = true })
+    H.assertFalse(b:Contains("张三-乙"), "精确模式下完整名不跨 realm")
+end
+
 testContainsExact()
 testCrossRealmPrefix()
 testFullNameOnlyMatchesExactRealm()
 testAddAndRemove()
 testListReturnsEntries()
+testExactOnlyDoesNotMatchOtherRealm()
+testExactOnlyDoesNotExpandFullName()
