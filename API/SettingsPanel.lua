@@ -14,10 +14,13 @@ local category = nil
 
 local ROW_HEIGHT = 26
 local CONTENT_WIDTH = 560
--- 行内列宽：名称 200 + 右侧信息 150 + 四个按钮（44+44+32+32）与间距，合计不超过 560
+-- 行内列宽：名称 200 + 右侧信息 150 + 四个按钮（44+64+32+32）与三处 4px 间距 = 544，不超过 560
 local LABEL_WIDTH = 200
 local RIGHT_WIDTH = 150
-local BUTTON_WIDTH_TEXT = 44     -- 删除 / 黑名单
+local BUTTON_WIDTH_TEXT = 44     -- 删除
+-- 动作按钮要放四字文案。简中客户端按钮字体是 ARKai_T 15px，
+-- 「设为拦截」「设为加分」约 60px，44px 的宽度会让文字溢出、压到相邻的「删除」按钮。
+local BUTTON_WIDTH_ACTION = 64   -- 黑名单 / 设为拦截 / 设为加分
 local BUTTON_WIDTH_SCORE = 32    -- +1 / -1
 local BUTTON_GAP = 4
 
@@ -154,7 +157,7 @@ local function acquireRow(list, index)
     local remove = createRowButton(row, L.BUTTON_REMOVE, BUTTON_WIDTH_TEXT)
     remove:SetPoint("RIGHT", row, "RIGHT", 0, 0)
 
-    local blacklist = createRowButton(row, L.BUTTON_BLACKLIST, BUTTON_WIDTH_TEXT)
+    local blacklist = createRowButton(row, L.BUTTON_BLACKLIST, BUTTON_WIDTH_ACTION)
     blacklist:SetPoint("RIGHT", remove, "LEFT", -BUTTON_GAP, 0)
 
     local down = createRowButton(row, L.BUTTON_SCORE_DOWN, BUTTON_WIDTH_SCORE)
