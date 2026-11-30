@@ -23,6 +23,15 @@ local function addToBlacklist(name)
     ns.SettingsPanel.RebuildLists()
 end
 
+local function addToWhitelist(name)
+    local db = ns.Storage.GetDB()
+    ns.Storage.EnsureDefaults(db)
+    -- 白名单只做精确匹配，因此这里保留完整名（含 realm），
+    -- 与黑名单「只填角色名即跨服」的语义刻意不同。
+    db.whitelist[string.lower(name)] = { name = name, addedAt = ns.ChatHook.Now() }
+    ns.SettingsPanel.RebuildLists()
+end
+
 local function addToKeywords(name)
     local db = ns.Storage.GetDB()
     ns.Storage.EnsureDefaults(db)
@@ -43,6 +52,10 @@ local function modifyPlayerMenu(ownerRegion, rootDescription, contextData)
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_BLACKLIST, function()
         addToBlacklist(name)
+    end)
+
+    rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_WHITELIST, function()
+        addToWhitelist(name)
     end)
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_KEYWORD, function()

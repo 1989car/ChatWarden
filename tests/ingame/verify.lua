@@ -515,20 +515,24 @@ do
             Menu.PopulateDescription(function() end, DEFAULT_CHAT_FRAME, description)
 
             local blacklistButtons = 0
+            local whitelistButtons = 0
             local keywordButtons = 0
             for _, element in description:EnumerateElementDescriptions() do
                 local text = MenuUtil.GetElementText(element)
                 if text == "加入黑名单" then
                     blacklistButtons = blacklistButtons + 1
+                elseif text == "加入白名单" then
+                    whitelistButtons = whitelistButtons + 1
                 elseif text == "加入关键词" then
                     keywordButtons = keywordButtons + 1
                 end
             end
             check(blacklistButtons == 1, tag .. " 应恰好追加一个“加入黑名单”按钮")
+            check(whitelistButtons == 1, tag .. " 应恰好追加一个“加入白名单”按钮")
             check(keywordButtons == 1, tag .. " 应恰好追加一个“加入关键词”按钮")
         end
 
-        manual("分别在聊天玩家名与好友列表中右键在线、离线玩家，确认两个按钮和暴雪原有条目共存且顺序正常。")
+        manual("分别在聊天玩家名与好友列表中右键在线、离线玩家，确认三个按钮和暴雪原有条目共存且顺序正常。")
     end)
 
     -- G. 临时键保留旧值并在组末恢复；真正的 SavedVariables 落盘不能由脚本自动重载验证。
