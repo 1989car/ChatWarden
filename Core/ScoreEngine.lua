@@ -43,7 +43,7 @@ function ScoreEngine.SetConfig(engine, config)
     engine.config = copyConfig(config)
 end
 
--- 归一化文本用于重复检测：去掉首尾空白、删除所有空白字符、转小写。
+-- 归一化文本用于重复检测：删除所有空白字符、转小写。
 -- 空格与制表符都会被删除，因此仅靠插入空格无法绕过重复检测。
 -- 短窗口否决复用同一套规则，避免出现两份不一致的「什么算同一条消息」。
 local function normalizeText(text)
@@ -51,8 +51,7 @@ local function normalizeText(text)
         return ""
     end
     local lowered = string.lower(text)
-    local trimmed = string.gsub(lowered, "^%s*(.-)%s*$", "%1")
-    local collapsed = string.gsub(trimmed, "%s+", "")
+    local collapsed = string.gsub(lowered, "%s+", "")
     return collapsed
 end
 
@@ -211,10 +210,11 @@ local function findVariant(entry, normalized, now)
     end
 
     -- 一次遍历挑出 last 最大的几条候选，按 last 从大到小排列（不排序整个列表）
+    -- candidate.last > now 表示时钟回拨或客户端重启留下的未来时间戳，按过期处理
     local top = {}
     for key, candidate in pairs(entry.recentTexts) do
         if key ~= normalized and type(candidate) == "table" and candidate.last
-            and (now - candidate.last) <= REPEAT_WINDOW then
+            and candidate.last <= now and (now - candidate.last) <= REPEAT_WINDOW then
             local position = #top + 1
             for i = 1, #top do
                 if candidate.last > top[i].last then
@@ -247,9 +247,9 @@ local function findVariant(entry, normalized, now)
     end
 
     if bestScore >= VARIANT_THRESHOLD then
-        return bestInfo, bestScore
+        return bestInfo
     end
-    return nil, bestScore
+    return nil
 end
 
 function ScoreEngine.DecayedScore(engine, entry, now)

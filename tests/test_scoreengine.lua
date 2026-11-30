@@ -467,6 +467,34 @@ local function testVariantAnchorsOnFirstText()
     H.assertEqual(keys[1], "收金币出点卡", "变体族应锚定在首次出现的那条文本上")
 end
 
+local function testVariantLengthBoundary()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 48 个汉字正好在上限内，只差最后一个字仍算变体
+    local base48 = string.rep("金", 47) .. "卡"
+    local variant48 = string.rep("金", 47) .. "币"
+    ScoreEngine.Evaluate(e, entry, { text = base48, keywordPoints = 0 }, 1000)
+    local hit = ScoreEngine.Evaluate(e, entry, { text = variant48, keywordPoints = 0 }, 1010)
+    H.assertNear(signalsOf(hit).variantContent or 0, 2, 0.0001, "48 字符以内的文本仍参与变体比较")
+    -- 49 个汉字超出上限，不参与比较
+    local miss = ScoreEngine.Evaluate(e, entry, { text = string.rep("金", 48) .. "币", keywordPoints = 0 }, 1020)
+    H.assertNil(signalsOf(miss).variantContent, "超过 48 字符上限的消息不参与变体检测")
+end
+
+local function testVariantSharesCounterWithRepeatContent()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 原样重复 3 次，把这条文本的计数推到 4
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1001)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1002)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1003)
+    -- 变体与重复内容共用同一个计数，因此这次变体只加 0.5 分
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1004)
+    H.assertNear(signalsOf(result).variantContent or 0, 0.5, 0.0001,
+        "变体与重复内容共用计数，计数已到 4 时变体只加 0.5 分")
+end
+
 testNormalizeRemovesAllWhitespace()
 testLongDigitRunDetected()
 testNegativeElapsedDecaysToZero()
@@ -506,3 +534,5 @@ testVariantDiminishes()
 testVariantIgnoresLongText()
 testVariantIgnoresExpiredText()
 testVariantAnchorsOnFirstText()
+testVariantLengthBoundary()
+testVariantSharesCounterWithRepeatContent()
