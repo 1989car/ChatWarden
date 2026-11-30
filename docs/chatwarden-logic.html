@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatWarden 处理逻辑说明</title>
+<style>
+  :root{
+    --bg:#0f1218; --panel:#171c26; --panel2:#1e2531; --line:#2b3444;
+    --fg:#e6ebf2; --muted:#9aa7b8; --accent:#5aa9e6; --accent2:#7ee0c0;
+    --danger:#ff6b6b; --warn:#ffb454; --ok:#6bd68a; --block:#ff7b7b; --pass:#8fd67a;
+    --mono:"Cascadia Mono",Consolas,"Courier New",monospace;
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --bg:#f6f8fb; --panel:#ffffff; --panel2:#f0f3f8; --line:#d8e0ea;
+      --fg:#1b2330; --muted:#5b6a7e; --accent:#1c6fb5; --accent2:#0f8f76;
+      --danger:#c62828; --warn:#a4600a; --ok:#1f7a3d; --block:#c62828; --pass:#1f7a3d;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;}
+  .wrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:0;max-width:1360px;margin:0 auto}
+  nav{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:26px 18px;border-right:1px solid var(--line);background:var(--panel)}
+  nav h2{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+  nav a{display:block;padding:6px 10px;margin:2px 0;border-radius:6px;color:var(--muted);text-decoration:none;font-size:14px}
+  nav a:hover{color:var(--fg);background:var(--panel2)}
+  main{padding:34px 40px 90px;min-width:0}
+  header.top{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:30px}
+  header.top h1{margin:0 0 8px;font-size:30px;letter-spacing:.01em}
+  header.top .sub{color:var(--muted);max-width:78ch}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{font-size:12px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);background:var(--panel)}
+  section{margin:0 0 44px;scroll-margin-top:20px}
+  h2.sec{font-size:22px;margin:0 0 6px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:17px;margin:26px 0 10px}
+  h4{font-size:15px;margin:18px 0 8px;color:var(--accent2)}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0;padding-left:22px}
+  li{margin:4px 0}
+  code{font-family:var(--mono);font-size:.88em;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+  pre{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:14px 16px;overflow:auto;font-family:var(--mono);font-size:13px;line-height:1.6}
+  pre code{background:none;border:none;padding:0}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);font-weight:600}
+  tbody tr:nth-child(even){background:color-mix(in srgb,var(--panel) 60%,transparent)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+  .note{border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 8%,transparent);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0}
+  .note.ok{border-left-color:var(--ok)}
+  .note.info{border-left-color:var(--accent)}
+  .note b{color:var(--fg)}
+  /* flow */
+  .flow{counter-reset:step;margin:16px 0}
+  .step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px 14px 58px;margin:0 0 10px}
+  .step:before{counter-increment:step;content:counter(step);position:absolute;left:16px;top:14px;width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+  .step .t{font-weight:600}
+  .step .f{font-family:var(--mono);font-size:12.5px;color:var(--muted);margin-top:3px}
+  .arrow{text-align:center;color:var(--muted);font-size:18px;line-height:1;margin:-4px 0 6px}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);margin-left:8px;vertical-align:middle;white-space:nowrap}
+  .tag.pass{color:var(--pass);border-color:color-mix(in srgb,var(--pass) 50%,var(--line))}
+  .tag.block{color:var(--block);border-color:color-mix(in srgb,var(--block) 50%,var(--line))}
+  .tag.info{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+  .tag.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,var(--line))}
+  .ladder{counter-reset:s;list-style:none;padding:0;margin:12px 0}
+  .ladder li{counter-increment:s;position:relative;padding:10px 14px 10px 50px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:8px}
+  .ladder li:before{content:counter(s);position:absolute;left:14px;top:11px;width:24px;height:24px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+  .ladder li b{color:var(--fg)}
+  .kv{display:grid;grid-template-columns:190px 1fr;gap:4px 14px;font-size:14px}
+  .kv dt{color:var(--muted);font-family:var(--mono);font-size:13px}
+  .kv dd{margin:0}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:10px 0}
+  .legend span::before{content:"●";margin-right:6px}
+  .lg-pass::before{color:var(--pass)} .lg-block::before{color:var(--block)}
+  .lg-info::before{color:var(--accent)}
+  a{color:var(--accent)}
+  hr{border:none;border-top:1px solid var(--line);margin:32px 0}
+  @media (max-width:900px){.wrap{grid-template-columns:1fr}nav{position:static;height:auto;border-right:none;border-bottom:1px solid var(--line)}main{padding:22px 18px 60px}}
+  @media print{nav{display:none}.wrap{grid-template-columns:1fr}body{background:#fff;color:#111}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <h2>目录</h2>
+  <a href="#overview">1. 插件总览</a>
+  <a href="#layers">2. 分层与模块职责</a>
+  <a href="#boot">3. 加载与引导流程</a>
+  <a href="#pipeline">4. 消息处理主流程</a>
+  <a href="#policy">5. 管辖判定（Policy）</a>
+  <a href="#players">6. 玩家名单（黑/白名单）</a>
+  <a href="#keyword">7. 关键词过滤</a>
+  <a href="#score">8. 评分引擎</a>
+  <a href="#store">9. 持久化与生命周期</a>
+  <a href="#ui">10. 界面与交互</a>
+  <a href="#data">11. 存档结构与迁移</a>
+  <a href="#notes">12. 关键取舍与注意事项</a>
+</nav>
+
+<main>
+<header class="top">
+  <h1>ChatWarden 处理逻辑说明</h1>
+  <p class="sub">
+    魔兽世界「无限」客户端聊天过滤插件的当前实现梳理。内容以仓库代码为准（<code>ChatWarden.toc</code> 加载顺序下的全部 Lua 文件），
+    凡是代码与既有文档不一致的地方，均以代码为准并在文末标注。
+  </p>
+  <div class="meta">
+    <span class="chip">Interface 16001（Forever / camelot）</span>
+    <span class="chip">SavedVariables: ChatWardenDB</span>
+    <span class="chip">版本 0.1.0</span>
+    <span class="chip">存档版本 version = 3</span>
+    <span class="chip">Lua 5.1 沙箱</span>
+  </div>
+</header>
+
+<section id="overview">
+  <h2 class="sec">1. 插件总览</h2>
+  <p>
+    ChatWarden 是一个<strong>聊天消息过滤插件</strong>：它在暴雪的聊天消息过滤器钩子上拦截聊天消息，
+    按「玩家名单 → 频道管辖 → 重复硬规则 → 关键词 → 行为评分」的顺序决定这条消息是显示还是被吞掉。
+    被拦截的消息不会被丢弃，而是写入一个专用的聊天 tab「过滤信息」，并同时落到存档里，便于回看原因。
+  </p>
+  <div class="grid2">
+    <div class="card">
+      <h4>四条判定支柱</h4>
+      <ul>
+        <li><strong>名单</strong>：黑名单无条件拦截；白名单无条件放行（精确匹配）。</li>
+        <li><strong>管辖</strong>：私密频道整体不检查；频道开关与「豁免好友与队友」决定其余消息是否参与。</li>
+        <li><strong>关键词</strong>：命中即拦，不参与计分。</li>
+        <li><strong>行为评分</strong>：六类行为信号累计分值，超过阈值即拦。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>设计约束</h4>
+      <ul>
+        <li><code>Core/</code> 是<strong>纯逻辑层</strong>：不调用任何游戏 API，时间戳由调用方传入，可离线跑断言。</li>
+        <li><code>API/</code> 是<strong>适配层</strong>：唯一接触游戏 API 的地方。</li>
+        <li>全部界面中文文本集中在 <code>API/Locale.lua</code>，其它文件不硬编码中文。</li>
+        <li>事件驱动，不使用 <code>OnUpdate</code> 轮询。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="layers">
+  <h2 class="sec">2. 分层与模块职责</h2>
+<pre><code>ChatWarden.toc      元数据、加载顺序、SavedVariables
+ChatWarden.lua      引导：模块装配、事件注册、斜杠命令
+Core/               纯逻辑层（无游戏 API，可离线测试）
+  Storage.lua         存档结构、默认值、归一化迁移
+  KeywordFilter.lua   关键词匹配（包含 / 整词，大小写不敏感）
+  ScoreEngine.lua     六类评分信号、递减加分、半衰期衰减、阈值判定、文本相似度
+  Policy.lua          频道分类与豁免判定
+  Blacklist.lua       玩家名单查询（精确名 + 跨 realm 前缀匹配）
+API/                适配层（唯一接触游戏 API 的地方）
+  Locale.lua          全部界面文本（简体中文）
+  ChatHook.lua        过滤器注册/注销、载荷取值、去重、调用 Core 判定
+  ScoreStore.lua      评分记录周期清理、登出写盘、可见列表排序
+  FilteredTab.lua     过滤信息聊天 tab 的创建、写入、清空、显隐
+  ContextMenu.lua     向暴雪玩家菜单追加条目
+  SettingsPanel.lua   设置分类与四个列表编辑器
+tests/              离线断言（tests/run.lua 入口）</code></pre>
+
+  <table>
+    <thead><tr><th>文件</th><th>职责</th><th>关键接口</th></tr></thead>
+    <tbody>
+      <tr><td><code>Core/Storage.lua</code></td><td>存档结构与默认值；每次 <code>EnsureDefaults</code> 都跑两个幂等归一化函数</td><td><code>GetDB</code> / <code>EnsureDefaults</code> / <code>NormalizeKeywords</code> / <code>NormalizeKeywordActions</code></td></tr>
+      <tr><td><code>Core/KeywordFilter.lua</code></td><td>关键词匹配器实例；按词名排序保证结果稳定</td><td><code>New</code> → <code>Match</code> / <code>MatchAll</code> / <code>IsEmpty</code></td></tr>
+      <tr><td><code>Core/ScoreEngine.lua</code></td><td>信号检测、累加、衰减、阈值判定</td><td><code>New</code> / <code>SetConfig</code> / <code>Evaluate</code> / <code>DecayedScore</code> / <code>Similarity</code> / <code>NormalizeText</code></td></tr>
+      <tr><td><code>Core/Policy.lua</code></td><td>事件 → 频道类别；是否需要检查</td><td><code>Classify</code> / <code>ShouldInspect</code> / <code>CHANNEL_KINDS</code></td></tr>
+      <tr><td><code>Core/Blacklist.lua</code></td><td>名单容器；<code>exactOnly</code> 供白名单使用</td><td><code>New</code> → <code>Contains</code> / <code>Add</code> / <code>Remove</code> / <code>List</code></td></tr>
+      <tr><td><code>API/ChatHook.lua</code></td><td>注册 14 个聊天事件的过滤器；取值、去重、调度 Core 判定</td><td><code>Enable</code> / <code>Disable</code> / <code>OnDecision</code> / <code>BuildDecision</code> / <code>Now</code></td></tr>
+      <tr><td><code>API/ScoreStore.lua</code></td><td>60 秒定时衰减重基准化、过期清理、可见列表排序</td><td><code>Start</code> / <code>Stop</code> / <code>Flush</code> / <code>PruneExpired</code> / <code>GetVisibleList</code></td></tr>
+      <tr><td><code>API/FilteredTab.lua</code></td><td>暴雪临时聊天窗承载被拦截消息 + 存档 <code>filteredLog</code></td><td><code>Ensure</code> / <code>Write</code> / <code>Clear</code> / <code>Toggle</code> / <code>IsShown</code></td></tr>
+      <tr><td><code>API/SettingsPanel.lua</code></td><td>设置菜单：父分类常规项 + 5 个子分类 + 4 个列表编辑器</td><td><code>Register</code> / <code>Open</code> / <code>RebuildLists</code></td></tr>
+      <tr><td><code>API/ContextMenu.lua</code></td><td>右键玩家菜单追加「加入黑名单 / 白名单 / 关键词」</td><td><code>Register</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="boot">
+  <h2 class="sec">3. 加载与引导流程</h2>
+  <p><code>.toc</code> 的加载顺序：<code>Core/Storage → KeywordFilter → ScoreEngine → Policy → Blacklist → API/Locale → ChatHook → ScoreStore → FilteredTab → ContextMenu → SettingsPanel → ChatWarden.lua</code>。各 <code>Core</code> 文件在末尾把自己挂到插件私有表 <code>ns</code>，<code>ChatWarden.lua</code> 另有 <code>or {}</code> 兜底，避免缺文件时引导崩溃。</p>
+
+  <div class="flow">
+    <div class="step"><span class="t">读取存档并补齐默认值</span>
+      <div class="f">ns.Storage.GetDB() → ns.Storage.EnsureDefaults(db)</div>
+      <div>建立 <code>settings</code> / <code>keywords</code> / <code>blacklist</code> / <code>whitelist</code> / <code>scores</code> / <code>recentMessages</code> / <code>filteredLog</code> 等容器，并跑两轮归一化迁移、注入内置关键词。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">启动评分状态管理</span>
+      <div class="f">ns.ScoreStore.Start()</div>
+      <div>注册 60 秒 <code>C_Timer.NewTicker</code>；同时注册一次判定回调（记录显示名与最后一条消息）。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">挂上登出钩子</span>
+      <div class="f">CreateFrame("Frame") + RegisterEvent("PLAYER_LOGOUT") → ns.ScoreStore.Flush()</div>
+      <div>登出前做一次衰减重基准化与过期清理；SavedVariables 由客户端统一落盘。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">注册判定回调（过滤信息 tab）</span>
+      <div class="f">ns.ChatHook.OnDecision(function(d) ns.FilteredTab.Write(d) end)</div>
+      <div>回调是数组，多个监听者互不覆盖；单个回调抛错只打印错误，不影响其它监听者。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">注册界面</span>
+      <div class="f">ns.SettingsPanel.Register() · ns.ContextMenu.Register()</div>
+      <div>设置分类与玩家右键菜单在此注册。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">预热过滤信息窗口</span>
+      <div class="f">if db.settings.filteredTabEnabled then ns.FilteredTab.Ensure() end</div>
+      <div>避免第一次拦截时在聊天回调里临时创建聊天窗（那会拖慢当场渲染）。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">启用过滤器</span>
+      <div class="f">if db.settings.enabled then ns.ChatHook.Enable() end</div>
+      <div><code>Enable</code> 为 14 个 <code>CHAT_MSG_*</code> 事件注册消息过滤器；设置项「启用插件」关闭时调用 <code>Disable</code> 注销。</div>
+    </div>
+  </div>
+
+  <h3>斜杠命令（<code>/cw</code>）</h3>
+  <table>
+    <thead><tr><th>命令</th><th>行为</th></tr></thead>
+    <tbody>
+      <tr><td><code>/cw</code></td><td>打开设置菜单（<code>Settings.OpenToCategory</code>）</td></tr>
+      <tr><td><code>/cw tab</code></td><td>切换「过滤信息」聊天 tab 的显示</td></tr>
+      <tr><td><code>/cw status</code></td><td>打印开关状态、阈值、半衰期与评分记录前 5 名</td></tr>
+      <tr><td><code>/cw reset scores</code></td><td>清空全部评分记录（等同立即解除所有屏蔽）</td></tr>
+      <tr><td><code>/cw test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的联系方式拦截</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="pipeline">
+  <h2 class="sec">4. 消息处理主流程</h2>
+  <p>唯一入口是 <code>API/ChatHook.lua</code> 的 <code>onChatEvent</code>，由 <code>ChatFrameUtil.AddMessageEventFilter</code> 挂到 14 个聊天事件上。回调返回 <code>true</code> 表示「这条消息不显示」。</p>
+
+  <div class="legend"><span class="lg-pass">放行（消息照常显示）</span><span class="lg-block">拦截（消息被吞掉并记录）</span><span class="lg-info">继续往下判定</span></div>
+
+  <div class="flow">
+    <div class="step"><span class="t">取存档并做结构守卫</span><span class="tag pass">缺字段则放行</span>
+      <div class="f">ns.Storage.GetDB() → 检查 db.settings / db.scores 均为 table</div>
+      <div>不在每条消息上跑 <code>EnsureDefaults</code>：同一条消息会在 N 个聊天框各触发一次回调，补默认已由 <code>ADDON_LOADED</code> 执行一次。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">总开关</span><span class="tag pass">关闭则放行</span>
+      <div class="f">if not settings.enabled then return end</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">机密值检查</span><span class="tag pass">不可读则放行</span>
+      <div class="f">canaccessvalue(arg1) and canaccessvalue(arg2)</div>
+      <div>聊天锁定 / 战斗中消息正文与发送者可能不可读，此时直接放行，不做判定。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">规范化发送者</span>
+      <div class="f">normalizeSender(arg2)</div>
+      <div>载荷里是带 realm 的完整名：<code>senderKey</code> = 小写完整名（评分记录与名单按它索引），<code>displayName</code> = <code>Ambiguate(name, "none")</code> 去 realm 后缀（界面显示用）。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">会话内去重</span><span class="tag pass">重复则放行</span>
+      <div class="f">ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9)</div>
+      <div>键优先用 <code>lineID</code>：<code>event:lineID:频道基础名</code>；没有 lineID 时退化为 <code>event:sender:text:秒级时间戳</code>。拼进频道基础名是为了区分「综合频道与某自定义频道里的同号消息」。去重表只在内存里，上限 200 条。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">频道分类</span>
+      <div class="f">ns.Policy.Classify(event, channelContext(arg7, arg9))</div>
+      <div>得到频道种类：<code>general / zone / custom / say / yell / whisper / private</code>。区域频道用 <code>C_ChatInfo.GetGeneralChannelID()</code> 区分综合频道，用 <code>GetChannelInfoFromIdentifier</code> 区分自定义频道。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">玩家名单裁决</span><span class="tag block">黑名单 → 拦截</span><span class="tag pass">白名单 → 放行</span>
+      <div class="f">ChatHook.ResolvePlayerVerdict(db, senderKey)</div>
+      <div>黑名单<strong>优先于一切</strong>：即使频道被关闭、即使发送者是好友/队友，黑名单照拦。白名单紧随其后、同样先于频道开关与豁免，语义是「这个玩家永远不拦」。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">豁免对象识别</span>
+      <div class="f">senderExemptions(displayName, arg12)</div>
+      <div>好友用 <code>C_FriendList.IsFriend(guid)</code>、公会成员用 <code>C_GuildInfo.MemberExistsByName(name)</code>（均 <code>pcall</code> 兜底）；队友用 GUID 逐个比对 <code>raid1..n</code> / <code>party1..n</code>——因为 <code>UnitInParty</code> 只吃 unitToken，传玩家名恒为假。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">管辖判定</span><span class="tag pass">不管辖则放行</span>
+      <div class="f">ns.Policy.ShouldInspect(kind, settings, senderInfo)</div>
+      <div>详见第 5 节。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">构建判定结果</span>
+      <div class="f">ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)</div>
+      <div>三条线并行计算，<strong>不短路</strong>：重复硬规则、关键词、行为评分都会执行，见下方展开。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">按原因优先级定案</span><span class="tag block">拦截</span><span class="tag pass">放行</span>
+      <div class="f">duplicate &gt; keyword &gt; score</div>
+      <div>三种原因同时成立时：<strong>重复消息</strong>（最具体）→ <strong>关键词</strong>（对用户最可解释）→ <strong>分值</strong>。三者都不成立则返回 nil，消息正常显示。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">广播判定并返回 true</span>
+      <div class="f">ChatHook.NotifyDecisions(decision) → return true</div>
+      <div>监听者：① <code>FilteredTab.Write</code>（写聊天 tab + 存档 <code>filteredLog</code>）；② <code>ScoreStore</code> 回调（补显示名与最后一条消息）。</div>
+    </div>
+  </div>
+
+  <h3>BuildDecision 内部三条线</h3>
+  <ol class="ladder">
+    <li><b>重复硬规则</b> — <code>ChatHook.TrackDuplicate</code>：同一玩家 15 秒内发两条<strong>归一化后完全相同</strong>的消息，第 2 条直接命中。归一化 = 去首尾空白 + 删除所有空白字符 + 转小写，因此「求 带 本」与「求带本」同义，插空格绕不过去。记录独立存放在 <code>db.recentMessages</code>，不与评分记录混用，关闭自动评分也不影响它。</li>
+    <li><b>关键词</b> — <code>ChatHook.EvaluateKeywords</code>：仅当 <code>settings.keywordEnabled</code> 为真时执行；用 <code>KeywordFilter.New(db.keywords):MatchAll(text)</code> 取命中列表的第一个词名。<strong>关键词不再折算分值</strong>，只决定拦不拦。</li>
+    <li><b>行为评分</b> — 仅当 <code>settings.scoreEnabled</code> 为真时执行：新建 <code>ScoreEngine</code>、写入 <code>threshold</code> 与 <code>halfLifeMinutes</code>，取出 <code>db.scores[senderKey]</code>（不存在则新建），调用 <code>ScoreEngine.Evaluate</code>，并把 <code>entry.displayName</code> 补成显示名后写回存档。</li>
+  </ol>
+  <div class="note info">
+    <b>关键词命中不短路评分。</b>即使关键词已经决定拦截，评分链路照常执行、行为信号照常累积——用户之后删掉某个词时，该玩家的历史行为仍然有效，不会凭空清零。重复硬规则同理：命中后只把拦截原因提到最高优先级，评分照常累加。
+  </div>
+</section>
+
+<section id="policy">
+  <h2 class="sec">5. 管辖判定（Policy）</h2>
+
+  <h3>5.1 事件 → 频道类别</h3>
+  <table>
+    <thead><tr><th>类别</th><th>对应事件</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><code>say</code></td><td><code>CHAT_MSG_SAY</code></td><td>说</td></tr>
+      <tr><td><code>yell</code></td><td><code>CHAT_MSG_YELL</code></td><td>喊</td></tr>
+      <tr><td><code>whisper</code></td><td><code>CHAT_MSG_WHISPER</code>、<code>CHAT_MSG_BN_WHISPER</code></td><td>密语</td></tr>
+      <tr><td><code>general</code></td><td><code>CHAT_MSG_CHANNEL</code>（zoneChannelID == <code>C_ChatInfo.GetGeneralChannelID()</code>）</td><td>综合频道</td></tr>
+      <tr><td><code>custom</code></td><td><code>CHAT_MSG_CHANNEL</code>（频道类型为 <code>Enum.PermanentChatChannelType.Custom</code>）</td><td>自定义频道</td></tr>
+      <tr><td><code>zone</code></td><td>其余 <code>CHAT_MSG_CHANNEL</code></td><td>其它区域频道（交易、寻求组队等）</td></tr>
+      <tr><td><code>private</code></td><td><code>GUILD / PARTY / PARTY_LEADER / RAID / RAID_LEADER / INSTANCE_CHAT / INSTANCE_CHAT_LEADER / OFFICER / COMMUNITIES_CHANNEL</code></td><td>公会、小队、团队、实例、官员、社区——<strong>整体豁免</strong></td></tr>
+      <tr><td><code>private</code></td><td>其它未知事件（兜底）</td><td>未知事件按最保守口径处理</td></tr>
+    </tbody>
+  </table>
+
+  <h3>5.2 是否需要检查（ShouldInspect）——判定顺序即优先级</h3>
+  <ol class="ladder">
+    <li><b>私密频道整体豁免</b>：<code>kind == "private"</code> → 不检查、不计分。</li>
+    <li><b>频道开关优先于豁免</b>：<code>settings.channels[kind] == false</code> → 不检查。可配置的六类：综合、其它区域、自定义、说、喊、密语（私密类没有开关，因为恒不检查）。</li>
+    <li><b>豁免好友与队友</b>：<code>settings.exemptFriends ~= false</code> 且发送者是好友 / 公会成员 / 队伍成员 / 团队成员 → 不检查。该豁免<strong>作用于所有受检频道</strong>（含公共频道），与设置项文案「不参与过滤与计分」一致。</li>
+    <li>其余 → <strong>需要检查</strong>。</li>
+  </ol>
+</section>
+
+<section id="players">
+  <h2 class="sec">6. 玩家名单（黑名单 / 白名单）</h2>
+  <p>两个名单共用 <code>Core/Blacklist.lua</code> 的容器实现，键统一「去首尾空白 + 转小写」。</p>
+  <table>
+    <thead><tr><th>语义</th><th>黑名单</th><th>白名单（<code>exactOnly = true</code>）</th></tr></thead>
+    <tbody>
+      <tr><td>键形式</td><td>小写完整名；只填角色名也允许</td><td>小写<strong>完整名</strong>（含 realm），由右键菜单写入</td></tr>
+      <tr><td>查询「张三-甲服」</td><td>命中完整名；或命中只存了「张三」的条目（跨 realm 前缀匹配）</td><td>只命中完全相同的键</td></tr>
+      <tr><td>查询「张三」</td><td>命中任何以「张三-」开头的条目</td><td>不命中「张三-甲服」</td></tr>
+      <tr><td>优先级</td><td>最高，先于频道开关与豁免</td><td>紧随黑名单，同样先于频道开关与豁免</td></tr>
+      <tr><td>界面提示</td><td>列表显示显示名 + 完整键</td><td>列表显示显示名 + 完整键（让用户看清「张三」与「张三-服务器」是两条不同记录）</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <b>刻意不对称：</b>黑名单允许「只填角色名 → 跨服生效」，白名单必须精确到 realm。否则「加白张三」会放行所有服务器的张三。
+  </div>
+</section>
+
+<section id="keyword">
+  <h2 class="sec">7. 关键词过滤</h2>
+  <p>关键词只有<strong>一种行为：命中即拦</strong>。词条结构为 <code>{ type = "包含" | "整词", builtin = true|false }</code>，已无 <code>action</code> / <code>weight</code> 字段（旧的「加分」动作已在迁移中删除）。</p>
+
+  <h3>7.1 匹配规则</h3>
+  <ul>
+    <li><strong>大小写不敏感</strong>：在转小写后的文本上用 <code>string.find(..., true)</code> 纯文本匹配，不走 Lua 模式。</li>
+    <li><strong>「包含」模式</strong>：命中子串即算命中。</li>
+    <li><strong>「整词」模式</strong>：匹配片段的前后邻居不能「延长该词」——
+      <ul>
+        <li>邻居是<strong>汉字</strong>：一律不算整词命中（汉字无词边界，邻近汉字必然构成更长词）。</li>
+        <li>邻居是 <strong>ASCII 字母数字</strong>：仅当关键词本身是字母数字形态时才判否。</li>
+      </ul>
+      汉字判定按 UTF-8 首字节 <code>0xE4..0xE9</code> 识别；若位置落在续字节上，会向前回溯到首字节再判断。</li>
+    <li>整词不成立时会<strong>继续找下一个出现位置</strong>，而不是直接放弃这个词。</li>
+  </ul>
+
+  <h3>7.2 两个防御性处理（都是线上崩溃修出来的）</h3>
+  <table>
+    <thead><tr><th>场景</th><th>处理</th></tr></thead>
+    <tbody>
+      <tr><td>存档里混进数字键（旧版把关键词存成数组）</td><td>构建匹配器时只收字符串键，跳过数字键——否则排序会触发 <code>attempt to compare string with number</code></td></tr>
+      <tr><td>空关键词名 / 纯空白名</td><td>直接跳过：<code>string.find(text, "", 1, true)</code> 恒真，会导致每条消息都被拦</td></tr>
+      <tr><td>词条值不是表</td><td>按「包含」处理，不索引非表值</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.3 返回值语义</h3>
+  <ul>
+    <li><code>Match(text)</code> → 首个命中的<strong>词名</strong>（不带位置，避免调用方 <code>table.insert</code> 参数个数不匹配）。</li>
+    <li><code>MatchAll(text)</code> → 所有命中过的词名（每个词只出现一次），顺序按词名排序稳定输出。</li>
+    <li><code>ChatHook.EvaluateKeywords</code> 取 <code>hits[1]</code>：即<strong>按词名排序的第一个命中词</strong>，而不是文本中最先出现的位置。</li>
+  </ul>
+
+  <h3>7.4 内置关键词</h3>
+  <p>只收录「几乎只出现在广告里」的词，命中即拦截：<strong>代练、代打、工作室、外挂、脚本、代售、秒团</strong>。用户删除内置词后写入 <code>removedBuiltin</code>，插件不再重新注入。</p>
+  <div class="note info">
+    交易/组队频道的日常词（招募、出售、带本…）曾是计分词，现已<strong>不再是关键词</strong>：评分改由重复内容、刷屏速率、垃圾联系方式、链接、无意义字符、变体内容这些行为信号决定。旧存档里的 7 个计分内置词会在迁移时被移除。
+  </div>
+</section>
+
+<section id="score">
+  <h2 class="sec">8. 评分引擎</h2>
+  <p>评分只对<strong>通过管辖判定</strong>的消息累积。每次检查先加分、再比阈值：分值 ≥ 阈值（默认 20）时该条消息被拦、玩家进入屏蔽状态；分值持续衰减，跌破阈值自动恢复。</p>
+
+  <h3>8.1 六类信号</h3>
+  <table>
+    <thead><tr><th>信号</th><th>键名</th><th>判定规则</th><th>分值</th></tr></thead>
+    <tbody>
+      <tr><td>垃圾联系方式</td><td><code>contact</code></td><td>含 <code>qq</code>、扣扣、微信、威信、加 v、<code>wx</code>；11 位手机号（<code>1[3-9]</code> 开头）；6 位及以上纯数字串；邮箱</td><td>+5</td></tr>
+      <tr><td>链接</td><td><code>link</code></td><td><code>http://</code>、<code>https://</code>、<code>www.</code>、以及 <code>.com/.cn/.net/.cc/.top/.xyz/.vip/.shop/.info</code></td><td>+3</td></tr>
+      <tr><td>无意义字符</td><td><code>garbage</code></td><td>同一字符连续出现 5 次以上；或 2–6 字符的短消息里<strong>不含汉字</strong>且字母数字混杂（如 <code>a1b2c3</code>）、或 4 字符以上的纯小写字母串（如 <code>asdfgh</code>）</td><td>+2</td></tr>
+      <tr><td>重复内容</td><td><code>repeatContent</code></td><td>归一化文本与该玩家近 10 分钟内说过的一致</td><td>第 2 次 +2，第 3 次 +1，第 4 次起 +0.5</td></tr>
+      <tr><td>变体内容</td><td><code>variantContent</code></td><td>与该玩家最近 3 条已记住文本之一的字符级相似度 ≥ 80%（双方均 ≥ 6 且 ≤ 48 个字符）</td><td>第 2 次 +2，第 3 次 +1，第 4 次起 +0.5</td></tr>
+      <tr><td>刷屏速率</td><td><code>floodRate</code></td><td>10 秒滑动窗口内消息数超过 5 条，每超一条触发一次</td><td>首条溢出 +2，之后 +1、+0.5</td></tr>
+    </tbody>
+  </table>
+  <div class="note info">
+    <b>递增强度递减：</b>同一信号重复触发时加分递减（第 2 次 2 分、第 3 次 1 分、第 4 次起 0.5 分），持续刷屏的边际收益快速衰减。刷屏速率传入的是「溢出条数 + 1」，因此第一条溢出即对应 +2。
+  </div>
+
+  <h3>8.2 文本归一化与变体检测</h3>
+  <ul>
+    <li><strong>归一化</strong> = 转小写 + 删除所有空白字符。重复内容与变体检测<strong>共用同一套规则</strong>，避免出现两份「什么算同一条消息」。</li>
+    <li><strong>变体</strong>：新文本若与该玩家最近 3 条已记文本之一相似度 ≥ 0.8，则<strong>并入被匹配文本的计数</strong>，不单独插一条——否则每个变体都从第 2 次算起，递减加分永远停在 +2。</li>
+    <li><strong>相似度</strong> = 字符级 Levenshtein 归一化值（<code>1 - 编辑距离 / 较长长度</code>），长度差超过 25% 直接判 0，编辑距离用两行滚动数组计算。</li>
+    <li><strong>变体只加评分、不直接拦截</strong>，它把「同一句话换种写法重复发」累积成分值，是否拦截仍由分值与阈值决定。</li>
+    <li>每名玩家最多记住 10 条最近文本，超出时淘汰最久未出现的一条。</li>
+  </ul>
+
+  <h3>8.3 封顶与衰减</h3>
+  <table>
+    <thead><tr><th>规则</th><th>值</th><th>实现要点</th></tr></thead>
+    <tbody>
+      <tr><td>单条消息加分合计上限</td><td>5 分</td><td>信号数组保留<strong>名义分值</strong>（与规格表一致），只有实际计入的合计被压缩到 5；返回值里 <code>applied</code> 是实际计入值，<code>capped</code> 标记是否被压缩</td></tr>
+      <tr><td>玩家累计分值上限</td><td>100 分</td><td>超出直接截断</td></tr>
+      <tr><td>衰减公式</td><td><code>分值(t) = 存储分值 × 0.5 ^ (Δt / 半衰期)</code></td><td>不用定时器累减：存档只存「上次计算的分值 + 时间戳」，读取时按 now 现算</td></tr>
+      <tr><td>半衰期</td><td>默认 30 分钟（设置 1–60）</td><td>越小恢复越快</td></tr>
+      <tr><td>负时间差</td><td>按「早已过期」处理</td><td>只会来自客户端重启（GetTime 归零）或系统时钟回拨，此时存档分值无法按真实经过时间折算</td></tr>
+    </tbody>
+  </table>
+  <p>示例（半衰期 30 分钟，初始 8 分）：0 分钟 → 8.0；30 分钟 → 4.0；60 分钟 → 2.0；120 分钟 → 0.5（低于 0.5 即被清理）。</p>
+
+  <h3>8.4 防误伤规则</h3>
+  <ol>
+    <li>单条消息加分合计封顶 5 分，一条塞满广告内容的消息不会直接把玩家顶到阈值。</li>
+    <li>同类信号在同一条消息里只计一次。</li>
+    <li>重复内容与刷屏速率按次数递减。</li>
+    <li>分值只从通过管辖判定的消息累积；私密频道与豁免对象在任何受检频道都不加分、不拦截。</li>
+    <li>乱码判定排除正常短词：<code>ok</code>、<code>hi</code>、<code>lol</code> 这类 2–3 字符纯字母不判为乱码（纯小写分支要求至少 4 个字符）。</li>
+    <li>短于 6 个字符的消息不参与变体检测；长于 48 个字符的同样不参与。</li>
+  </ol>
+</section>
+
+<section id="store">
+  <h2 class="sec">9. 持久化与生命周期</h2>
+  <ul>
+    <li><strong>时间基准</strong>：<code>ChatHook.Now()</code> 返回 <code>time()</code>（epoch 秒），<strong>不是</strong> <code>GetTime()</code>。<code>updated</code>、<code>recentTexts.last</code>、<code>recentTimes</code> 都会写进 SavedVariables，<code>GetTime()</code> 在客户端重启后归零会让跨会话比较全部失真。代价是 1 秒粒度，对 10 秒与 15 秒窗口足够。</li>
+    <li><strong>60 秒定时器</strong>（<code>C_Timer.NewTicker</code>）：衰减重基准化 + 删除跌破 0.5 分的记录 + 清理短窗口重复记录（<code>PruneRecentMessages</code>），避免 <code>db.recentMessages</code> 随玩家数无限增长。</li>
+    <li><strong>登出</strong>：<code>PLAYER_LOGOUT</code> 时执行一次 <code>ScoreStore.Flush()</code>；SavedVariables 本身由客户端在登出时统一落盘。</li>
+    <li><strong>可见列表</strong>：<code>ScoreStore.GetVisibleList</code> 按衰减后的分值降序返回（分值 ≥ 0.5 才可见），同分按 key 排序；不改动存档。</li>
+    <li><strong>判定回调只注册一次</strong>：<code>ScoreStore.Start/Stop</code> 往返不会产生重复监听者，否则同一名玩家会被重复写入且回调数量随时间增长。</li>
+  </ul>
+</section>
+
+<section id="ui">
+  <h2 class="sec">10. 界面与交互</h2>
+
+  <h3>10.1 设置菜单（暴雪原生结构）</h3>
+  <p>父分类用 <code>Settings.RegisterVerticalLayoutCategory</code> 创建并 <code>RegisterAddOnCategory</code> 注册；常规项直接挂在父分类上，没有额外的「常规」子分类。</p>
+  <table>
+    <thead><tr><th>分组</th><th>控件</th><th>存档键</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="5">父分类「ChatWarden」</td><td>启用插件（关闭即 <code>ChatHook.Disable()</code>）</td><td><code>settings.enabled</code></td></tr>
+      <tr><td>启用关键词过滤</td><td><code>settings.keywordEnabled</code></td></tr>
+      <tr><td>启用自动评分</td><td><code>settings.scoreEnabled</code></td></tr>
+      <tr><td>启用过滤信息 tab</td><td><code>settings.filteredTabEnabled</code></td></tr>
+      <tr><td>豁免好友与队友</td><td><code>settings.exemptFriends</code></td></tr>
+      <tr><td rowspan="3">滑块</td><td>屏蔽阈值（5–50，默认 20）</td><td><code>settings.threshold</code></td></tr>
+      <tr><td>半衰期（1–60 分钟，默认 30）</td><td><code>settings.halfLifeMinutes</code></td></tr>
+      <tr><td>过滤记录条数上限（50–500，步长 10，默认 200）</td><td><code>settings.logLimit</code></td></tr>
+      <tr><td>频道开关 ×6</td><td>综合 / 其它区域 / 自定义 / 说 / 喊 / 密语</td><td><code>settings.channels.*</code></td></tr>
+      <tr><td>子分类「过滤信息」</td><td>「清空」按钮（垂直布局）</td><td>清空 <code>filteredLog</code></td></tr>
+      <tr><td>子分类「关键词」</td><td>画布列表：词名 + 「匹配模式 · 拦截（内置）」+ 删除按钮</td><td><code>db.keywords</code></td></tr>
+      <tr><td>子分类「自动评分」</td><td>画布列表：显示名 + 「x.x 分 触发：…」+ 删除 / 黑名单按钮</td><td><code>db.scores</code></td></tr>
+      <tr><td>子分类「黑名单」</td><td>画布列表：显示名 + 完整键 + 删除按钮</td><td><code>db.blacklist</code></td></tr>
+      <tr><td>子分类「白名单」</td><td>画布列表：显示名 + 完整键 + 删除按钮</td><td><code>db.whitelist</code></td></tr>
+    </tbody>
+  </table>
+  <p>实现要点：列表行对象<strong>按序号复用</strong>，每次重建列表不新增 Frame；删除内置关键词时会写入 <code>removedBuiltin</code> 以防重新注入；画布分类用 <code>RegisterCanvasLayoutSubcategory</code>，画布 frame 由暴雪接管挂载与刷新（插件不预设锚点与尺寸）。</p>
+
+  <h3>10.2 过滤信息聊天 tab</h3>
+  <ul>
+    <li>使用暴雪的临时聊天窗机制：<code>ChatTypeInfo["CHAT_WARDEN_FILTERED"]</code> 必须<strong>在任何 FCF 调用之前登记</strong>，否则 <code>FCF_SetTemporaryWindowType</code> 读不到 <code>r/g/b</code> 会直接报错中断整条创建流程。</li>
+    <li>窗口由 <code>FCF_OpenTemporaryWindow</code> 创建，<code>FCF_SetWindowName(frame, "过滤信息", true)</code> 的第三个参数为真——窗口名只写进本窗口，不写进玩家的聊天窗口设置存档。</li>
+    <li>该窗口<strong>只读</strong>：输入框被隐藏并禁用，避免玩家在窗口里按回车发消息。</li>
+    <li>显示条数与存档上限 <code>logLimit</code> 保持一致，否则回填记录会被窗口默认条数截断。</li>
+    <li><code>Ensure()</code> 以 <code>frame.inUse</code> 判断窗口是否被玩家关闭过——关闭后必须重建，否则消息会写进看不见的隐藏窗口；不能用 <code>IsShown()</code> 判断，因为 <code>Toggle()</code> 主动隐藏时仍要继续静默写入。</li>
+    <li>重建后从存档 <code>filteredLog</code> 回填最近记录，避免玩家看到空窗。</li>
+  </ul>
+  <p>行格式：<code>[时间] [原因] 发送者 (频道) 正文</code>；原因按类型着色：关键词黄、评分橙、黑名单红、重复消息蓝。</p>
+
+  <h3>10.3 玩家右键菜单</h3>
+  <p>聊天里的右键菜单由暴雪的好友框架弹出。插件对 <code>MENU_UNIT_FRIEND</code> 与 <code>MENU_UNIT_FRIEND_OFFLINE</code> 两个根描述符注册 <code>Menu.ModifyMenu</code>，追加三项：<strong>加入黑名单 / 加入白名单 / 加入关键词</strong>。该钩子对已生成与将来生成的菜单都持续生效，插件不需要自己弹菜单。</p>
+</section>
+
+<section id="data">
+  <h2 class="sec">11. 存档结构与迁移</h2>
+<pre><code>ChatWardenDB = {
+  version = 3,
+  settings = {
+    enabled, keywordEnabled, scoreEnabled, filteredTabEnabled,
+    exemptFriends, threshold = 20, halfLifeMinutes = 30, logLimit = 200,
+    channels = { general, zone, custom, say, yell, whisper },
+  },
+  keywords = { ["代练"] = { type = "包含", builtin = true }, ... },
+  removedBuiltin = { ["秒团"] = true, ... },
+  blacklist = { ["张三-甲服"] = { name, addedAt }, ... },
+  whitelist = { ["李四-乙服"] = { name, addedAt }, ... },
+  scores = { ["玩家键"] = { score, updated, displayName, lastMessage,
+                            recentTexts, recentTimes, reasons }, ... },
+  recentMessages = { ["玩家键"] = { ["归一化文本"] = 时间戳, ... }, ... },
+  filteredLog = { { time, timeText, reasonKey, channel, sender, text, reason }, ... },
+}</code></pre>
+
+  <h3>11.1 归一化迁移：不按版本号门控</h3>
+  <p>迁移<strong>不按版本号门控</strong>，而是靠两个幂等函数，每次 <code>EnsureDefaults</code> 都跑一遍。原因是版本号门控会漏掉「已经写着新版本号却仍是旧形态」的存档——上一轮线上崩溃（<code>attempt to compare string with number</code>）就是这么来的。</p>
+  <table>
+    <thead><tr><th>函数</th><th>做什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>NormalizeKeywords</code></td><td>旧版数组形态 <code>{ {word="代练", score=2, action="block"}, ... }</code> 折成按词名索引；数字键一律清掉（留着它，排序时会拿数字与字符串比较而报错）；词名已存在时只丢数组槽位、不覆盖新条目；旧的 <code>action</code> / <code>weight</code> 一律丢弃</td></tr>
+      <tr><td><code>NormalizeKeywordActions</code></td><td>动作模型（每词一个 block/score）→ 拦截模型（命中即拦）：移除旧的 7 个计分内置词并写入 <code>removedBuiltin</code>（用户显式改成「拦截」的除外）；清掉所有词条上残留的 <code>action</code> / <code>weight</code>；补齐 <code>type</code> 与 <code>builtin</code> 默认值</td></tr>
+    </tbody>
+  </table>
+  <p>随后注入内置关键词：若 <code>db.keywords[词]</code> 不存在且该词不在 <code>removedBuiltin</code> 中，则写入 <code>{ type = "包含", builtin = true }</code>。</p>
+</section>
+
+<section id="notes">
+  <h2 class="sec">12. 关键取舍与注意事项</h2>
+  <div class="grid2">
+    <div class="card">
+      <h4>设计上的取舍</h4>
+      <ul>
+        <li><strong>插空格无法绕过</strong>：归一化删除全部空白，因此「求 带 本」与「求带本」同义。代价是仅差空白的正常发言在 15 秒内会被判为重复（如「好的 我知道了」紧接「好的我知道了」）。影响面很窄。</li>
+        <li><strong>关键词不短路评分</strong>：让用户删词后历史行为仍然有效。</li>
+        <li><strong>黑名单先于豁免</strong>：否则被豁免的玩家（好友 / 队友 / 已关闭的频道）会逃过黑名单。</li>
+        <li><strong>先衰减后加分</strong>：存档只存「上次分值 + 时间戳」，读取时现算，不用定时器累减。</li>
+        <li><strong>原因优先级 duplicate &gt; keyword &gt; score</strong>：重复最具体、关键词对用户最可解释。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>已知脆弱点</h4>
+      <ul>
+        <li>存档形态混杂（数字键 / 非表词条 / 空词名）必须靠归一化兜住，否则排序即崩。</li>
+        <li>此客户端没有 <code>SetPlaceholderText</code>，输入框占位提示用独立标签代替。</li>
+        <li>过滤 tab 依赖 <code>ChatTypeInfo</code> 的注册时机，早于任何 FCF 调用。</li>
+        <li>无 <code>ADDON_ENABLED</code> / <code>ADDON_DISABLED</code> 事件，启用状态由设置项直接驱动 <code>Enable/Disable</code>。</li>
+        <li>未读消息时 <code>canaccessvalue</code> 为假 → 放行，是聊天锁定 / 战斗中的安全退路。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>文档与代码的偏差（已同步，以代码为准）</h3>
+  <table>
+    <thead><tr><th>位置</th><th>旧文档写法</th><th>代码实际</th><th>状态</th></tr></thead>
+    <tbody>
+      <tr><td><code>docs/architecture.md</code> 消息流程</td><td>「关键词：block 词 → 拦截；score 词 → 只计分」</td><td>旧的动作模型。现状：关键词<strong>只有「拦截」一种动作</strong>，命中即拦且不再贡献分值；<code>docs/scoring.md</code> 已按新模型描述</td><td>已改为「命中即拦（整词 / 包含两种匹配），不再折算分值」</td></tr>
+      <tr><td><code>docs/architecture.md</code> 文件职责表</td><td>「v1→v2 迁移」</td><td>当前 <code>Storage.CURRENT_VERSION = 3</code>，且迁移不按版本号门控，靠幂等归一化函数</td><td>已改为幂等归一化 + <code>CURRENT_VERSION = 3</code></td></tr>
+      <tr><td><code>docs/architecture.md</code> 扩展方式表</td><td>列有「新增关键词动作」</td><td>关键词动作模型已删除，只有「整词 / 包含」两种<strong>匹配类型</strong></td><td>已改为「新增关键词匹配类型」，改动点指向 <code>Core/KeywordFilter.lua</code> 等</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <b>另外两处代码与文档的措辞差异：</b>
+    ① <code>docs/scoring.md</code> 说「脏乱码判定排除 2–3 字符纯字母」，代码实际是「2–6 字符区间的纯小写分支要求 ≥ 4 字符」，两者结论一致（<code>ok</code>/<code>hi</code>/<code>lol</code> 都不判乱码）；
+    ② <code>docs/scoring.md</code> 说重复内容「近 10 分钟内说过的一致」，代码常量 <code>REPEAT_WINDOW = 600</code> 秒，确为 10 分钟；
+    ③ <code>docs/scoring.md</code> 的「6 位以上纯数字串」在代码里是 <code>%f[%d]%d%d%d%d%d%d</code>（6 位起，末尾<strong>不加</strong> frontier，否则 8–10 位 QQ 号反而漏判），手机号同理。
+  </div>
+
+  <h3>扩展点速查</h3>
+  <table>
+    <thead><tr><th>目标</th><th>改动点</th></tr></thead>
+    <tbody>
+      <tr><td>新增评分信号</td><td><code>Core/ScoreEngine.lua</code> 的 <code>Evaluate</code> 里 <code>addSignal</code>；同时加进 <code>SIGNAL_KINDS</code> 与 <code>API/Locale.lua</code> 的 <code>SIGNAL_NAMES</code>；补 <code>tests/test_scoreengine.lua</code> 断言</td></tr>
+      <tr><td>新增频道类别</td><td><code>Core/Policy.lua</code> 的 <code>CHANNEL_KINDS</code> 与 <code>Classify</code>、<code>API/ChatHook.lua</code> 的 <code>FILTER_EVENTS</code>、<code>Core/Storage.lua</code> 的 <code>DEFAULT_CHANNEL_FLAGS</code>、<code>API/SettingsPanel.lua</code> 的频道开关</td></tr>
+      <tr><td>新增设置项</td><td><code>Core/Storage.lua</code> 的 <code>DEFAULT_SETTINGS</code> + <code>API/SettingsPanel.lua</code> 的 <code>registerToggle</code> / <code>registerSlider</code></td></tr>
+      <tr><td>新增界面文本</td><td>只加到 <code>API/Locale.lua</code>，其它文件不硬编码中文</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<hr>
+<p style="color:var(--muted);font-size:13px">
+  本文档由代码反向梳理生成，来源文件：<code>ChatWarden.toc</code>、<code>ChatWarden.lua</code>、<code>Core/*.lua</code>、<code>API/*.lua</code>。
+  行为口径以代码为准；<code>Core/</code> 不得出现 <code>CreateFrame</code>、<code>GetTime</code>、<code>time(</code>、<code>C_</code> 前缀、<code>Settings</code>、<code>FCF_</code>、<code>EventRegistry</code> 等游戏标识符，也不得使用 <code>os.time</code>、<code>io</code>、<code>require</code>。
+</p>
+</main>
+</div>
+</body>
+</html>
