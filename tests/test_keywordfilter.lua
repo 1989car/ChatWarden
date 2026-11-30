@@ -97,8 +97,28 @@ local function testBuiltInTypeDefault()
     H.assertEqual(f:Match("某工作室招人"), "工作室", "缺省 type 应按包含处理")
 end
 
+-- 旧存档可能把关键词存成数组（数字键）。这类条目不是关键词名：
+-- 既不能参与匹配，也不该让排序抛 "attempt to compare string with number"。
+local function testMalformedKeywordTableIsIgnored()
+    local f = KeywordFilter.New({
+        ["代练"] = { type = "包含", builtin = true },
+        [1] = { word = "卖号", action = "block" },
+        [2] = "接单",
+    })
+    H.assertEqual(f:Match("求代练"), "代练", "字符串键关键词仍应命中")
+    H.assertNil(f:Match("卖号"), "数字键条目不应参与匹配")
+    H.assertNil(f:Match("接单"), "数字键的字符串条目也不应参与匹配")
+end
+
+local function testNonTableEntryIsTreatedAsContains()
+    local f = KeywordFilter.New({ ["代练"] = true })
+    H.assertEqual(f:Match("求代练"), "代练", "值不是表的条目也应能参与匹配")
+end
+
 testCaseInsensitive()
 testMatchReturnsExactlyOneValue()
+testMalformedKeywordTableIsIgnored()
+testNonTableEntryIsTreatedAsContains()
 testEmptyAndBlankKeywordsAreSkipped()
 testSubstringMatch()
 testWholeWordRejectsAdjacentHan()

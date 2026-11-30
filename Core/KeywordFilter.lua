@@ -97,7 +97,11 @@ function KeywordFilter.New(keywords)
         -- 按键排序，保证 MatchAll 的顺序稳定
         local names = {}
         for name in pairs(keywords) do
-            names[#names + 1] = name
+            -- 存档里可能混进数字键（旧版把关键词存成数组）：那不是关键词名，
+            -- 参与排序会触发 "attempt to compare string with number"，直接跳过。
+            if type(name) == "string" then
+                names[#names + 1] = name
+            end
         end
         table.sort(names)
         for _, name in ipairs(names) do
@@ -108,7 +112,8 @@ function KeywordFilter.New(keywords)
                 self.entries[#self.entries + 1] = {
                     name = name,
                     lower = string.lower(name),
-                    wholeWord = entry and entry.type == "整词",
+                    -- 条目不是表时按包含处理：不能索引一个非表值
+                    wholeWord = type(entry) == "table" and entry.type == "整词",
                     isAlnum = name:match("^[%a%d]+$") ~= nil,
                 }
             end

@@ -136,8 +136,55 @@ local function testEnsureDefaultsKeepsExistingSave()
     _G.ChatWardenDB = nil
 end
 
+-- 旧版存档把关键词存成数组：{ {word="代练", score=2, action="block"}, ... }。
+-- 数字键和字符串键混在一张表里时，table.sort 会拿数字和字符串比较，
+-- 直接报 "attempt to compare string with number"——设置面板与关键词匹配一起崩。
+local function testLegacyArrayKeywordsAreNormalized()
+    local db = { keywords = {
+        { word = "卖号", score = 2, action = "block" },
+        { word = "代练", score = 2, action = "block" },
+    } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNotNil(db.keywords["卖号"], "旧版数组词条应迁成按词名索引")
+    H.assertEqual(db.keywords["卖号"].action, "block", "旧版词条的动作应保留")
+    H.assertEqual(db.keywords["卖号"].type, "包含", "旧版词条缺匹配方式时按包含处理")
+    H.assertEqual(db.keywords["卖号"].builtin, false, "旧版自定义词不应标成内置")
+    H.assertNil(db.keywords[1], "旧版数组的数字键应被清掉")
+    H.assertNil(db.keywords[2], "旧版数组的数字键应被清掉")
+
+    -- 迁移后的表必须能安全排序：只要还剩一个数字键，排序就会炸
+    local names = {}
+    for name in pairs(db.keywords) do
+        names[#names + 1] = name
+    end
+    local ok = pcall(table.sort, names)
+    H.assertTrue(ok, "迁移后的关键词表键应全是字符串，能安全排序")
+end
+
+local function testLegacyArrayKeepsUserActionAndWeight()
+    local db = { keywords = { { word = "拉人", score = 3, action = "score" } } }
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(db.keywords["拉人"].action, "score", "旧版计分词的动作应保留")
+    H.assertEqual(db.keywords["拉人"].weight, 3, "旧版 score 应映射为 weight")
+    H.assertEqual(db.keywords["拉人"].builtin, true, "内置词应带 builtin 标记")
+end
+
+local function testLegacyStringArrayKeywordsAreNormalized()
+    local db = { keywords = { "卖号", "代练" } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNotNil(db.keywords["卖号"], "旧版字符串词条也应迁成按词名索引")
+    H.assertNil(db.keywords[1], "旧版字符串数组的数字键应被清掉")
+    H.assertNil(db.keywords[2], "旧版字符串数组的数字键应被清掉")
+end
+
 testDefaultsAreFilled()
 testBuiltinKeywordsCarryAction()
+testLegacyArrayKeywordsAreNormalized()
+testLegacyArrayKeepsUserActionAndWeight()
+testLegacyStringArrayKeywordsAreNormalized()
 testLegacySaveWithoutVersionIsMigrated()
 testMigrationPreservesUserEdits()
 testMigrationDoesNotResurrectRemovedBuiltin()

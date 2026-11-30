@@ -94,6 +94,76 @@ function Storage.Migrate(db, fromVersion)
     return migrated
 end
 
+-- 旧版存档把关键词存成数组：{ {word="代练", score=2, action="block"}, ... }。
+-- 这种表里数组下标（数字键）与词名（字符串键）混在一起，一旦拿去 table.sort，
+-- Lua 会拿数字和字符串比较，直接抛 "attempt to compare string with number"——
+-- 设置面板（SettingsPanel）与关键词匹配（KeywordFilter）两个消费方都会崩。
+-- 这里把数组形态折成按词名索引，并把数字键全部清掉。
+-- 与版本号无关：旧存档可能已经写过 version=2，却仍然留着数组形态的关键词。
+-- 返回被迁移的条目数，便于测试与诊断。
+function Storage.NormalizeKeywords(db)
+    if type(db) ~= "table" or type(db.keywords) ~= "table" then
+        return 0
+    end
+
+    local keywords = db.keywords
+    -- 先把要处理的数组条目收集起来：边遍历边删会漏项
+    local legacy = {}
+    for key, entry in pairs(keywords) do
+        if type(key) == "number" then
+            legacy[#legacy + 1] = { key = key, entry = entry }
+        end
+    end
+    if #legacy == 0 then
+        return 0
+    end
+
+    local migrated = 0
+    for _, item in ipairs(legacy) do
+        local entry = item.entry
+        local word
+        if type(entry) == "string" then
+            word = entry
+        elseif type(entry) == "table" and type(entry.word) == "string" then
+            word = entry.word
+        end
+
+        -- 词名已存在（新版形态的条目更可信）时，只丢数组槽位，不覆盖新条目
+        if word and word ~= "" and keywords[word] == nil then
+            local action = "block"
+            local matchType = "包含"
+            if type(entry) == "table" then
+                if entry.action == "score" or entry.action == "block" then
+                    action = entry.action
+                end
+                if type(entry.type) == "string" and entry.type ~= "" then
+                    matchType = entry.type
+                end
+            end
+
+            local normalized = {
+                type = matchType,
+                action = action,
+                builtin = BUILTIN_BY_NAME[word] ~= nil,
+            }
+            if action == "score" then
+                -- 旧版用 score 记权重，新版叫 weight
+                local weight
+                if type(entry) == "table" then
+                    weight = tonumber(entry.weight) or tonumber(entry.score)
+                end
+                normalized.weight = math.max(1, math.min(5, weight or 2))
+            end
+            keywords[word] = normalized
+            migrated = migrated + 1
+        end
+
+        -- 数字键一律清掉：留着它，排序时就会和字符串键比较而报错
+        keywords[item.key] = nil
+    end
+    return migrated
+end
+
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
         -- 入参不是表时，优先复用已有的全局存档——直接新建会覆盖用户数据。
@@ -151,6 +221,10 @@ function Storage.EnsureDefaults(db)
     if type(db.filteredLog) ~= "table" then
         db.filteredLog = {}
     end
+
+    -- 旧版数组形态的关键词要先折成按词名索引：
+    -- 否则它和新写入的内置词混在一张表里，排序会报 "attempt to compare string with number"。
+    Storage.NormalizeKeywords(db)
 
     for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
         if db.keywords[record.word] == nil and not db.removedBuiltin[record.word] then
