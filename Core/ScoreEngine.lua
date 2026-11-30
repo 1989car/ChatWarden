@@ -22,11 +22,10 @@ local FLOOD_LIMIT = 5              -- 窗口内超过 5 条开始计分
 local REPEAT_TEXT_LIMIT = 10       -- 每个玩家最多记住 10 条最近文本
 
 local function copyConfig(config)
-    local out = { threshold = 10, halfLifeMinutes = 10, keywordCountsAsScore = true }
+    local out = { threshold = 10, halfLifeMinutes = 10 }
     if type(config) == "table" then
         if type(config.threshold) == "number" then out.threshold = config.threshold end
         if type(config.halfLifeMinutes) == "number" then out.halfLifeMinutes = config.halfLifeMinutes end
-        if config.keywordCountsAsScore ~= nil then out.keywordCountsAsScore = config.keywordCountsAsScore and true or false end
     end
     return out
 end
@@ -231,8 +230,10 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         addSignal("garbage", 2)
     end
 
-    if message and message.keywordHit and engine.config.keywordCountsAsScore then
-        addSignal("keyword", 1)
+    -- 关键词分由调用方按词的动作算好：block 词 1 分、score 词按权重，同条消息只计一次。
+    local keywordPoints = message and message.keywordPoints or 0
+    if keywordPoints > 0 then
+        addSignal("keyword", keywordPoints)
     end
 
     -- 4) 单条消息合计封顶 5 分。

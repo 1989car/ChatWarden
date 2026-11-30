@@ -6,7 +6,6 @@ local function newEngine()
     ScoreEngine.SetConfig(e, {
         threshold = 10,
         halfLifeMinutes = 10,
-        keywordCountsAsScore = true,
     })
     return e
 end
@@ -18,7 +17,7 @@ end
 local function testContactInfoScores()
     local e = newEngine()
     local entry = newEntry()
-    local result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789 详聊", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789 详聊", keywordPoints = 0 }, 1000)
     H.assertTrue(result.score > 0, "联系方式应加分")
     H.assertTrue(result.score <= 5, "单条消息合计不超过 5 分")
 end
@@ -27,22 +26,22 @@ local function testSingleMessageCapsAtFive()
     local e = newEngine()
     local entry = newEntry()
     local result = ScoreEngine.Evaluate(e, entry,
-        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordHit = true }, 1000)
+        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordPoints = 1 }, 1000)
     H.assertTrue(result.score <= 5, "多信号命中时合计仍应封顶 5 分")
 end
 
 local function testLinkScores()
     local e = newEngine()
     local entry = newEntry()
-    local result = ScoreEngine.Evaluate(e, entry, { text = "详见 http://example.com", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "详见 http://example.com", keywordPoints = 0 }, 1000)
     H.assertTrue(result.score > 0, "链接应加分")
 end
 
 local function testRepeatTextScoresMoreThanOnce()
     local e = newEngine()
     local entry = newEntry()
-    local first = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
-    local second = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1010)
+    local first = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000)
+    local second = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1010)
     H.assertTrue(second.score > first.score, "重复内容应继续加分")
 end
 
@@ -51,10 +50,10 @@ local function testRepeatDiminishes()
     local e = newEngine()
     local entry = newEntry()
     -- 第 1 次出现不记分，作为基线
-    local s1 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000).score
-    local s2 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1010).score
-    local s3 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1020).score
-    local s4 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1030).score
+    local s1 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000).score
+    local s2 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1010).score
+    local s3 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1020).score
+    local s4 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1030).score
     local inc2 = s2 - s1
     local inc3 = s3 - s2
     local inc4 = s4 - s3
@@ -77,11 +76,11 @@ local function testRepeatSignalPointsDiminish()
     end
 
     -- 第 1 次出现不计分（还没有「重复」），第 2 次起才计分并递减
-    local r1 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
-    local r2 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1010)
-    local r3 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1020)
-    local r4 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1030)
-    local r5 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1040)
+    local r1 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000)
+    local r2 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1010)
+    local r3 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1020)
+    local r4 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1030)
+    local r5 = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1040)
 
     H.assertEqual(signalPoints(r1), 0, "第 1 次出现不算重复")
     H.assertEqual(signalPoints(r2), 2, "第 2 次重复得 2 分")
@@ -95,10 +94,10 @@ local function testFloodRateScores()
     local entry = newEntry()
     local result
     for i = 1, 5 do
-        result = ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordHit = false }, 1000 + i)
+        result = ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordPoints = 0 }, 1000 + i)
     end
     H.assertEqual(result.score, 0, "10 秒内 5 条不应触发刷屏加分")
-    result = ScoreEngine.Evaluate(e, entry, { text = "消息6", keywordHit = false }, 1006)
+    result = ScoreEngine.Evaluate(e, entry, { text = "消息6", keywordPoints = 0 }, 1006)
     H.assertTrue(result.score > 0, "第 6 条应触发刷屏加分")
 end
 
@@ -116,7 +115,7 @@ local function testBlockedWhenAboveThreshold()
     local entry = newEntry()
     entry.score = 10.5
     entry.updated = 1000
-    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000)
     H.assertTrue(result.blocked, "分值超过阈值应被屏蔽")
     H.assertEqual(result.score, 10.5, "普通消息不应额外加分")
 end
@@ -126,7 +125,7 @@ local function testNotBlockedBelowThreshold()
     local entry = newEntry()
     entry.score = 9.5
     entry.updated = 1000
-    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000)
     H.assertFalse(result.blocked, "分值低于阈值不应被屏蔽")
     H.assertEqual(result.score, 9.5, "普通消息不应额外加分")
 end
@@ -136,21 +135,35 @@ local function testScoreAtThresholdBlocks()
     local entry = newEntry()
     entry.score = 10
     entry.updated = 1000
-    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000)
     H.assertTrue(result.blocked, "等于阈值也应被屏蔽")
 end
 
-local function testKeywordHitOnlyCountsWhenEnabled()
+local function testKeywordPointsAreAdded()
     local e = newEngine()
-    ScoreEngine.SetConfig(e, { threshold = 10, halfLifeMinutes = 10, keywordCountsAsScore = false })
     local entry = newEntry()
-    local result = ScoreEngine.Evaluate(e, entry, { text = "代练", keywordHit = true }, 1000)
-    H.assertEqual(result.score, 0, "关闭后关键词命中不计分")
+    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 3 }, 1000)
+    H.assertNear(result.score, 3, 0.01, "关键词分值应直接计入总分")
+end
 
-    local e2 = newEngine()
-    local entry2 = newEntry()
-    local result2 = ScoreEngine.Evaluate(e2, entry2, { text = "代练", keywordHit = true }, 1000)
-    H.assertTrue(result2.score > 0, "开启后关键词命中应计分")
+local function testZeroKeywordPointsAddNothing()
+    local e = newEngine()
+    local entry = newEntry()
+    local result = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000)
+    H.assertEqual(result.score, 0, "0 分不应产生关键词信号")
+end
+
+local function testRepeatedScoreWordBlocksAtFourth()
+    local e = newEngine()
+    local entry = newEntry()
+    local blockedAt = nil
+    for i = 1, 4 do
+        local result = ScoreEngine.Evaluate(e, entry, { text = "求带本", keywordPoints = 2 }, 1000 + i)
+        if result.blocked and blockedAt == nil then
+            blockedAt = i
+        end
+    end
+    H.assertEqual(blockedAt, 4, "同一玩家连发 4 条同文本的计分关键词应被拦在第 4 条")
 end
 
 local function testScoreCapsAtHundred()
@@ -162,38 +175,38 @@ local function testScoreCapsAtHundred()
     -- 否则每次迭代都拿到一张新的空记录，重复信号永远不累积，测不到上限。
     local result
     for i = 1, 20 do
-        result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1000 + i)
+        result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordPoints = 0 }, 1000 + i)
     end
     H.assertEqual(entry.score, 100, "分值应被压在 100 上限")
     H.assertTrue(result.score <= 100, "返回值也不应超过 100")
 
     -- 继续发消息仍不应突破上限
-    ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1021)
+    ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordPoints = 0 }, 1021)
     H.assertEqual(entry.score, 100, "继续触发也不应突破 100 上限")
 end
 
 local function testSignalPointsMatchSpec()
     -- 规格表里的名义分值必须精确成立，而不只是「大于 0」
-    local function pointsFor(kind, text, keywordHit)
+    local function pointsFor(kind, text, keywordPoints)
         local e = newEngine()
         local entry = newEntry()
-        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = keywordHit }, 1000)
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordPoints = keywordPoints }, 1000)
         for _, signal in ipairs(result.signals) do
             if signal.kind == kind then return signal.points end
         end
         return 0
     end
 
-    H.assertEqual(pointsFor("contact", "加QQ 123456789", false), 5, "垃圾联系方式名义分值 5")
-    H.assertEqual(pointsFor("link", "详见 http://example.com", false), 3, "链接名义分值 3")
-    H.assertEqual(pointsFor("keyword", "代练", true), 1, "关键词命中名义分值 1")
+    H.assertEqual(pointsFor("contact", "加QQ 123456789", 0), 5, "垃圾联系方式名义分值 5")
+    H.assertEqual(pointsFor("link", "详见 http://example.com", 0), 3, "链接名义分值 3")
+    H.assertEqual(pointsFor("keyword", "代练", 1), 1, "关键词名义分值按传入值计")
 end
 
 local function testSignalsKeepNominalPointsWhenCapped()
     local e = newEngine()
     local entry = newEntry()
     local result = ScoreEngine.Evaluate(e, entry,
-        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordHit = true }, 1000)
+        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordPoints = 1 }, 1000)
     H.assertEqual(result.applied, 5, "单条实际计入的分值应为 5")
     H.assertTrue(result.capped, "应标记为被封顶")
     -- 名义分值保持与规格表一致，不被压缩成小数
@@ -208,9 +221,9 @@ end
 local function testRepeatWindowExpires()
     local e = newEngine()
     local entry = newEntry()
-    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000)
     -- 超过 10 分钟（600 秒）后，同一文本不再算重复
-    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 601)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000 + 601)
     local repeatPoints = 0
     for _, signal in ipairs(result.signals) do
         if signal.kind == "repeatContent" then repeatPoints = signal.points end
@@ -223,10 +236,10 @@ local function testFloodWindowExpires()
     local entry = newEntry()
     -- 10 秒窗口内连发 6 条
     for i = 1, 6 do
-        ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordHit = false }, 1000 + i)
+        ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordPoints = 0 }, 1000 + i)
     end
     -- 间隔超过 10 秒后，窗口内的记录应被清空，不再触发刷屏
-    local result = ScoreEngine.Evaluate(e, entry, { text = "消息7", keywordHit = false }, 1000 + 100)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "消息7", keywordPoints = 0 }, 1000 + 100)
     local floodPoints = 0
     for _, signal in ipairs(result.signals) do
         if signal.kind == "floodRate" then floodPoints = signal.points end
@@ -239,11 +252,11 @@ local function testRecoveryWhenScoreFallsBelowThreshold()
     local entry = newEntry()
     entry.score = 12
     entry.updated = 1000
-    local blocked = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    local blocked = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000)
     H.assertTrue(blocked.blocked, "超过阈值时应被屏蔽")
 
     -- 一个半衰期后，分值减半到 6，低于阈值 10，应自动恢复
-    local later = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000 + 600)
+    local later = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordPoints = 0 }, 1000 + 600)
     H.assertFalse(later.blocked, "分值衰减到阈值以下后应自动恢复")
 end
 
@@ -252,7 +265,7 @@ local function testRecentTextWindowIsCapped()
     local entry = newEntry()
     -- 发送 15 条不同文本，超过 10 条的记忆上限
     for i = 1, 15 do
-        ScoreEngine.Evaluate(e, entry, { text = "文本" .. i, keywordHit = false }, 1000 + i)
+        ScoreEngine.Evaluate(e, entry, { text = "文本" .. i, keywordPoints = 0 }, 1000 + i)
     end
     local count = 0
     for _ in pairs(entry.recentTexts) do
@@ -268,7 +281,7 @@ local function testLongDigitRunDetected()
     local function pointsFor(text)
         local e = newEngine()
         local entry = newEntry()
-        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordPoints = 0 }, 1000)
         for _, signal in ipairs(result.signals) do
             if signal.kind == "contact" then return signal.points end
         end
@@ -286,8 +299,8 @@ local function testRepeatWithinWindowCounts()
     -- 10 分钟以内仍算重复——用来钉住 REPEAT_WINDOW = 600 这个常量
     local e = newEngine()
     local entry = newEntry()
-    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
-    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 300)
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordPoints = 0 }, 1000 + 300)
     local repeatPoints = 0
     for _, signal in ipairs(result.signals) do
         if signal.kind == "repeatContent" then repeatPoints = signal.points end
@@ -300,7 +313,7 @@ local function testShortEnglishWordsAreNotGarbage()
     local function garbagePoints(text)
         local e = newEngine()
         local entry = newEntry()
-        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordPoints = 0 }, 1000)
         for _, signal in ipairs(result.signals) do
             if signal.kind == "garbage" then return signal.points end
         end
@@ -329,7 +342,9 @@ testDecayHalvesScore()
 testBlockedWhenAboveThreshold()
 testNotBlockedBelowThreshold()
 testScoreAtThresholdBlocks()
-testKeywordHitOnlyCountsWhenEnabled()
+testKeywordPointsAreAdded()
+testZeroKeywordPointsAddNothing()
+testRepeatedScoreWordBlocksAtFourth()
 testScoreCapsAtHundred()
 testSignalPointsMatchSpec()
 testSignalsKeepNominalPointsWhenCapped()
