@@ -1,0 +1,81 @@
+# 开发与测试
+
+## 目录结构
+
+```text
+ChatWarden.toc      插件元数据与加载顺序
+ChatWarden.lua      引导：模块装配、事件注册、斜杠命令
+Core/               纯逻辑层，不依赖游戏 API
+API/                适配层，唯一接触游戏 API 的地方
+tests/              离线断言
+docs/               文档
+```
+
+`.toc` 里的加载顺序有意义：先 `Core/`，再 `API/Locale.lua`（其余 API 文件在加载时就要取文本），然后其余 API 文件，最后 `ChatWarden.lua` 做装配。
+
+## 本地离线测试
+
+```bash
+lua5.1 tests/run.lua
+```
+
+期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
+
+测试只覆盖能脱游戏运行的部分：`Core/` 五个模块加上 `API/ChatHook.lua` 的 `DedupeKey`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件。
+
+## 静态检查
+
+```bash
+luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
+```
+
+只做语法校验。计划中提到的无限工坊桥接 `mcp__wuxian__check`（检查缺失 API、误用事件、机密值误用）需要客户端环境，本机没有该工具，发布前在工坊环境补跑一次。
+
+## 游戏内验证
+
+1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`。
+2. 改代码后在游戏里执行 `/reload` 重载 UI。
+3. 用 `/cw status` 确认设置与评分概览，`/cw tab` 确认过滤窗口能显示。
+4. 打开「设置 → 插件 → ChatWarden」，确认五个子分类都在、两级折叠正常。
+5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
+
+## Forever 适配注意事项
+
+以下行为由 Forever（Interface 16001）客户端源码决定，改动相关代码前先确认。
+
+### 过滤器在每个聊天框各调一次
+
+`ChatFrameUtil.AddMessageEventFilter` 注册的回调会在每个聊天框的消息处理里各调用一次，同一条消息可能进回调 N 次。因此 `API/ChatHook.lua` 用 `lineID`（载荷第 11 位）作去重键，同一 `lineID` 只处理一次；`lineID` 缺失或为 0 时退化为「事件 + 发送者 + 文本 + 秒」组合键。去掉这一步会让刷屏者的得分翻倍。
+
+### 机密值
+
+聊天锁定期间消息内容与玩家名都是机密值，直接参与字符串操作会报错。暴雪的过滤器包装层会先做 `canaccessvalue` 判断，不可访问时不调用我们的回调；`API/ChatHook.lua` 里仍保留自己的 `canaccessvalue` 前置检查，且 `UnitInRaid` 这类可能返回机密值的调用统一用 `pcall` 包裹后再判断。
+
+### 过滤信息 tab 的三处修正
+
+`FCF_OpenTemporaryWindow("CHAT_WARDEN_FILTERED", nil, DEFAULT_CHAT_FRAME)` 创建的是带标签的临时聊天窗，创建后必须做三件事：
+
+1. `FCF_SetWindowName(frame, "过滤信息", true)`——第三个参数 `doNotSave` 为真，否则窗口名会被写进玩家的聊天窗口设置存档。
+2. 隐藏并禁用 `frame.editBox`——否则玩家在窗口里按回车会走到 `SendChatMessage` 并失败。
+3. 不注册任何消息组——`CHAT_WARDEN_FILTERED` 不在 `ChatTypeGroup` 里，`AddMessageGroup` 是空操作，窗口内容完全由插件写入。
+
+关闭「启用过滤信息 tab」只是停止写入，不销毁窗口；窗口被玩家关掉后下次写入会重新创建。
+
+### 设置菜单的两级折叠
+
+父分类用 `Settings.RegisterVerticalLayoutCategory`，子分类用 `Settings.RegisterVerticalLayoutSubcategory`（原生控件）或 `Settings.RegisterCanvasLayoutSubcategory`（自建界面）。侧栏只在父分类展开时渲染子分类，这是原生行为，不需要额外代码；注册完所有子分类后再调 `Settings.RegisterAddOnCategory`，否则分类不会出现在插件列表里。
+
+### 右键菜单
+
+`EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkClick", cb)` 的回调第一个参数是注册者 owner（未显式指定时是内部生成的 ID），之后才是 `(chatFrame, link, text, button)`。菜单用 `MenuUtil.CreateContextMenu`；`Menu.ModifyMenu` 不能为聊天消息新建菜单。
+
+### 目标客户端
+
+`.toc` 写 `## Interface: 16001`。接口号的数值大小不代表 API 家族，不要套用正式服（Retail）的接口号做版本判断；版本检测以运行时 `select(4, GetBuildInfo())` 的第四返回值为准，发布前与客户端实际值核对。
+
+## 改动的检查清单
+
+- 新增或修改 `Core/` 逻辑：先补 `tests/` 断言，跑通 `lua5.1 tests/run.lua`。
+- 新增界面文本：只加到 `API/Locale.lua`。
+- 新增 API 文件：同时更新 `ChatWarden.toc` 的加载顺序。
+- 修改分层边界：`Core/` 里不得出现 `CreateFrame`、`GetTime`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符。

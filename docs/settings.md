@@ -1,0 +1,65 @@
+# 设置项说明
+
+设置入口：游戏「设置 → 插件 → ChatWarden」，或输入 `/cw`。分类为两级折叠结构：父分类 ChatWarden 下挂「常规」「关键词」「自动评分」「黑名单」「过滤信息」五个子分类。
+
+所有设置存放在账号级存档 `ChatWardenDB.settings` 下，换角色不丢失；改动立即生效并写入存档，没有「应用」按钮。
+
+## 常规
+
+| 设置项 | 键名 | 默认值 | 作用 | 代码位置 |
+| --- | --- | --- | --- | --- |
+| 启用插件 | `enabled` | 开 | 总开关。关闭时注销全部聊天过滤器，不拦截任何消息 | `API/SettingsPanel.lua` 的 `registerToggle`，`API/ChatHook.lua` 的 `Enable`/`Disable` |
+| 启用关键词过滤 | `keywordEnabled` | 开 | 是否用关键词列表拦截消息 | `API/ChatHook.lua` 的 `buildDecision` |
+| 启用自动评分 | `scoreEnabled` | 开 | 是否对消息累加评分并按阈值拦截 | `API/ChatHook.lua` 的 `buildDecision` |
+| 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
+| 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分 | `Core/Policy.lua` 的 `ShouldInspect` |
+| 关键词命中计入评分 | `keywordCountsAsScore` | 开 | 关键词命中时是否给发送者加分 | `Core/ScoreEngine.lua` 的 `copyConfig`（当前接线未触发，见 [scoring.md](scoring.md) 的「已知差异」） |
+| 屏蔽阈值 | `threshold` | 10 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
+| 半衰期（分钟） | `halfLifeMinutes` | 10 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
+| 过滤记录条数上限 | `logLimit` | 200 | 过滤 tab 与存档 `filteredLog` 最多保留的条数，范围 50–500 | `API/FilteredTab.lua` 的 `Write` |
+
+### 过滤频道
+
+六个开关存在 `ChatWardenDB.settings.channels` 下，默认全开，由 `Core/Policy.lua` 的 `ShouldInspect` 读取。
+
+| 设置项 | 键名 | 覆盖范围 |
+| --- | --- | --- |
+| 综合频道 | `general` | `CHAT_MSG_CHANNEL` 且 `zoneChannelID` 等于 `C_ChatInfo.GetGeneralChannelID()` |
+| 其它区域频道 | `zone` | 其余 `CHAT_MSG_CHANNEL`（交易、寻求组队等） |
+| 自定义频道 | `custom` | `CHAT_MSG_CHANNEL` 且频道类型为 `Enum.PermanentChatChannelType.Custom` |
+| 说 | `say` | `CHAT_MSG_SAY` |
+| 喊 | `yell` | `CHAT_MSG_YELL` |
+| 密语 | `whisper` | `CHAT_MSG_WHISPER`、`CHAT_MSG_BN_WHISPER`，默认只检查陌生人 |
+
+公会、小队、团队、实例聊天不在开关范围内——它们恒定豁免，不过滤也不记分。
+
+## 关键词
+
+画布布局列表编辑器：顶部输入框 + 「添加」按钮，回车等价于点击添加；下方列表按名称排序，每行显示匹配模式并带「删除」按钮。
+
+- 新增词默认为「包含」模式，即子串命中（`代练` 命中「求代练」）。
+- 内置 14 条默认词显示为「（内置）」；删除内置词会记入 `ChatWardenDB.removedBuiltin`，插件升级不会把它加回来。
+- 关键词匹配规则见 [architecture.md](architecture.md) 与 `Core/KeywordFilter.lua`。
+
+## 自动评分
+
+画布布局列表：按当前（衰减后）分值降序列出被记分的玩家，每行显示名字、分值与触发过的信号种类，带「删除」按钮；顶部「清空评分记录」按钮会清空 `ChatWardenDB.scores`。
+
+列表内容来自 `API/ScoreStore.lua` 的 `GetVisibleList`，只显示衰减后 ≥ 0.5 分的记录。打开设置面板时自动重建（画布的 `OnRefresh`）。
+
+## 黑名单
+
+画布布局列表：输入玩家名后回车或点「添加」。键为小写的完整名，另存显示名。
+
+- 只填角色名（如 `张三`）时屏蔽所有 realm 的同名角色。
+- 填 `张三-凤凰之神` 时只屏蔽该 realm。
+- 黑名单优先于一切规则：即使对应频道被关闭、或该玩家在豁免名单里，仍然拦截。
+
+## 过滤信息
+
+- 「清空」复选框：勾选即清空过滤 tab 的显示内容与存档 `filteredLog`（值本身不会被保存，刷新后回到未勾选）。
+- 被拦截消息的写入格式：`[时:分:秒] [原因] 发送者 (频道) 内容`，原因用颜色区分——关键词黄色、分值橙色、黑名单红色。
+
+## 右键菜单
+
+在任意聊天窗口里对玩家名点右键，可直接「加入黑名单」或「加入关键词」，写入后立即生效，设置面板的列表同步刷新。

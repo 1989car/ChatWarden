@@ -1,0 +1,79 @@
+# 架构与数据流
+
+## 分层
+
+插件分两层：`Core/` 是纯逻辑层，不调用任何游戏 API，时间戳一律由调用方传入，因此可以用本地 Lua 5.1 离线跑断言；`API/` 是适配层，唯一接触游戏 API 的地方，负责把聊天事件翻译成 Core 的输入，再把判定结果变成游戏里的动作。
+
+```text
+ChatWarden.toc      元数据、加载顺序、SavedVariables
+ChatWarden.lua      引导：模块装配、事件注册、斜杠命令
+Core/               纯逻辑层（无游戏 API，可离线测试）
+API/                适配层（唯一接触游戏 API 的地方）
+tests/              离线断言
+```
+
+## 文件职责
+
+| 文件 | 职责 |
+| --- | --- |
+| `Core/Storage.lua` | 存档结构、默认值、读盘补全与版本号 |
+| `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
+| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定 |
+| `Core/Policy.lua` | 频道分类与豁免判定 |
+| `Core/Blacklist.lua` | 黑名单查询（精确名 + 跨 realm 前缀匹配） |
+| `API/Locale.lua` | 全部界面文本（简体中文） |
+| `API/ChatHook.lua` | 过滤器注册/注销、载荷取值、去重、调用 Core 判定 |
+| `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
+| `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
+| `API/ContextMenu.lua` | 聊天玩家链接的右键菜单 |
+| `API/SettingsPanel.lua` | 设置分类、子分类与三个列表编辑器 |
+
+`Core/` 中不得出现 `CreateFrame`、`GetTime`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符，也不使用 `os.time`、`io`、`require`。
+
+## 消息处理流程
+
+`API/ChatHook.lua` 的 `onChatEvent` 是唯一入口，顺序如下：
+
+```text
+聊天事件 CHAT_MSG_*
+   │
+   ├─ 总开关关闭？ ─────────────────────────→ 放行
+   ├─ canaccessvalue 检查失败（聊天锁定）？ → 放行
+   ├─ 发送者规范化（Ambiguate + lower）
+   ├─ 去重（lineID 优先）───────────────────→ 重复则放行
+   ├─ Policy.Classify → 频道类别
+   ├─ Policy.ShouldInspect → 不管辖则放行
+   │
+   ├─ Blacklist.Contains → 命中：拦截（不看频道开关与豁免）
+   ├─ KeywordFilter.MatchAll → 命中：拦截
+   └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
+         │
+         ├─ ChatHook.NotifyDecisions(decision)
+         │     ├─ ScoreStore：记录显示名与最后一条消息
+         │     └─ FilteredTab：写入聊天 tab 与存档 filteredLog
+         │
+         └─ 返回 true，该聊天框不显示这条消息
+```
+
+黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
+
+## 模块装配
+
+`ChatWarden.lua` 在 `ADDON_LOADED` 后按序执行：
+
+1. `Storage.GetDB()` + `EnsureDefaults()`——读盘并补齐缺失字段。
+2. `ScoreStore.Start()`——启动 60 秒定时清理，并注册登出写盘。
+3. `ChatHook.OnDecision(...)`——把拦截记录接到过滤 tab。
+4. `SettingsPanel.Register()`、`ContextMenu.Register()`——注册界面。
+5. 设置项 `enabled` 为真时 `ChatHook.Enable()`。
+
+`Core/` 各模块在文件末尾把自身挂到插件私有表 `ns`，`ChatWarden.lua` 里另有 `or {}` 兜底，避免缺文件时引导崩溃。
+
+## 扩展方式
+
+| 目标 | 改动点 |
+| --- | --- |
+| 新增评分信号 | `Core/ScoreEngine.lua` 的 `Evaluate` 里 `addSignal`，同时把信号名加进 `SIGNAL_KINDS` 与 `API/Locale.lua` 的 `SIGNAL_NAMES`，并补 `tests/test_scoreengine.lua` 断言 |
+| 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
+| 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
+| 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |
