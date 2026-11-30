@@ -1,7 +1,9 @@
--- 设置菜单：暴雪原生两级折叠结构（父分类 + 子分类）。
+-- 设置菜单：暴雪原生结构（父分类 + 子分类）。
 --
--- 常规 / 过滤信息 用垂直布局的原生控件；
--- 关键词 / 自动评分 / 黑名单 用画布布局，画布内自建输入框与可滚动列表。
+-- 常规项（开关 / 滑块 / 频道开关）直接注册在父分类上——
+-- 在设置菜单点击「ChatWarden」显示的就是这些内容，没有额外的「常规」子分类；
+-- 过滤信息 用垂直布局的原生控件；
+-- 关键词 / 自动评分 / 黑名单 / 白名单 用画布布局，画布内自建输入框与可滚动列表。
 local _, ns = ...
 
 ns.SettingsPanel = ns.SettingsPanel or {}
@@ -55,7 +57,18 @@ local function registerToggle(categoryTbl, key, label, tooltip, default)
     return setting
 end
 
-local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxValue, step, default)
+-- 原生 MinimalSliderWithSteppers 的标签枚举顺序是 Left / Right / Top / Min / Max，
+-- Right 的取值是 2；数值显示在滑块右侧。
+local SLIDER_LABEL_RIGHT = 2
+
+-- 滑块数值取整后按给定格式串显示
+local function sliderValueFormatter(format)
+    return function(value)
+        return string.format(format, math.floor(value + 0.5))
+    end
+end
+
+local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxValue, step, default, formatValue)
     local function GetValue()
         return db().settings[key]
     end
@@ -63,9 +76,19 @@ local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxVal
         db().settings[key] = newValue
     end
     local options = Settings.CreateSliderOptions(minValue, maxValue, step)
+    if formatValue then
+        -- 不设 formatter 时原生滑块右侧什么都不显示：
+        -- MinimalSliderWithSteppersMixin:FormatValue 在没有 formatters 时直接返回。
+        options:SetLabelFormatter(SLIDER_LABEL_RIGHT, formatValue)
+    end
     local setting = Settings.RegisterProxySetting(categoryTbl, "CHATWARDEN_" .. key,
         Settings.VarType.Number, label, default, GetValue, SetValue)
-    Settings.CreateSlider(categoryTbl, setting, options, tooltip)
+    local initializer = Settings.CreateSlider(categoryTbl, setting, options, tooltip)
+    -- 设置值被外部改动（设置面板的「恢复默认值」）时重新格式化右侧数值：
+    -- 滑块自己的 SetValue 不触发 OnValueChanged，暴雪靠这个标记补一次刷新。
+    if initializer and initializer.GetData then
+        initializer:GetData().reinitializeOnValueChanged = true
+    end
     return setting
 end
 
@@ -238,26 +261,27 @@ function SettingsPanel.Register()
 
     category = Settings.RegisterVerticalLayoutCategory(L.ADDON_NAME)
 
-    -- 子分类：常规
-    local general = Settings.RegisterVerticalLayoutSubcategory(category, L.CATEGORY_GENERAL)
+    -- 常规项直接注册在父分类上：点击「ChatWarden」显示的就是这些开关与滑块。
+    registerToggle(category, "enabled", L.TOGGLE_ENABLED, L.TOGGLE_ENABLED_TOOLTIP, true)
+    registerToggle(category, "keywordEnabled", L.TOGGLE_KEYWORD, L.TOGGLE_KEYWORD_TOOLTIP, true)
+    registerToggle(category, "scoreEnabled", L.TOGGLE_SCORE, L.TOGGLE_SCORE_TOOLTIP, true)
+    registerToggle(category, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
+    registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
+    registerToggle(category, "keywordCountsAsScore", L.TOGGLE_KEYWORD_COUNTS, L.TOGGLE_KEYWORD_COUNTS_TOOLTIP, true)
 
-    registerToggle(general, "enabled", L.TOGGLE_ENABLED, L.TOGGLE_ENABLED_TOOLTIP, true)
-    registerToggle(general, "keywordEnabled", L.TOGGLE_KEYWORD, L.TOGGLE_KEYWORD_TOOLTIP, true)
-    registerToggle(general, "scoreEnabled", L.TOGGLE_SCORE, L.TOGGLE_SCORE_TOOLTIP, true)
-    registerToggle(general, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
-    registerToggle(general, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
-    registerToggle(general, "keywordCountsAsScore", L.TOGGLE_KEYWORD_COUNTS, L.TOGGLE_KEYWORD_COUNTS_TOOLTIP, true)
+    registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 10,
+        sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
+    registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP, 1, 60, 1, 10,
+        sliderValueFormatter(L.SLIDER_VALUE_HALF_LIFE))
+    registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200,
+        sliderValueFormatter(L.SLIDER_VALUE_LOG_LIMIT))
 
-    registerSlider(general, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 10)
-    registerSlider(general, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP, 1, 60, 1, 10)
-    registerSlider(general, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200)
-
-    registerChannelToggle(general, "general", L.CHANNEL_GENERAL)
-    registerChannelToggle(general, "zone", L.CHANNEL_ZONE)
-    registerChannelToggle(general, "custom", L.CHANNEL_CUSTOM)
-    registerChannelToggle(general, "say", L.CHANNEL_SAY)
-    registerChannelToggle(general, "yell", L.CHANNEL_YELL)
-    registerChannelToggle(general, "whisper", L.CHANNEL_WHISPER)
+    registerChannelToggle(category, "general", L.CHANNEL_GENERAL)
+    registerChannelToggle(category, "zone", L.CHANNEL_ZONE)
+    registerChannelToggle(category, "custom", L.CHANNEL_CUSTOM)
+    registerChannelToggle(category, "say", L.CHANNEL_SAY)
+    registerChannelToggle(category, "yell", L.CHANNEL_YELL)
+    registerChannelToggle(category, "whisper", L.CHANNEL_WHISPER)
 
     -- 子分类：过滤信息
     local filtered = Settings.RegisterVerticalLayoutSubcategory(category, L.CATEGORY_FILTERED)
@@ -322,7 +346,11 @@ local function rebuildKeywords(current)
 
     local names = {}
     for name in pairs(current.keywords) do
-        names[#names + 1] = name
+        -- 数字键不是关键词名（旧版数组形态存档的残留）：
+        -- 混进排序就会报 "attempt to compare string with number"，直接跳过。
+        if type(name) == "string" then
+            names[#names + 1] = name
+        end
     end
     table.sort(names)
 

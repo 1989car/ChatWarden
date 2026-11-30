@@ -38,7 +38,7 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时推荐用下面的 link 模式，免拷贝）。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
 3. 用 `/cw status` 确认设置与评分概览，`/cw tab` 确认过滤窗口能显示。
-4. 打开「设置 → 插件 → ChatWarden」，确认五个子分类都在、两级折叠正常。
+4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（开关、三个滑块、频道开关），五个子分类都在、两级折叠正常。
 5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
 
 ## link 模式开发流程
@@ -113,6 +113,10 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 ### 设置菜单的两级折叠
 
 父分类用 `Settings.RegisterVerticalLayoutCategory`，子分类用 `Settings.RegisterVerticalLayoutSubcategory`（原生控件）或 `Settings.RegisterCanvasLayoutSubcategory`（自建界面）。侧栏只在父分类展开时渲染子分类，这是原生行为，不需要额外代码；注册完所有子分类后再调 `Settings.RegisterAddOnCategory`，否则分类不会出现在插件列表里。
+
+常规项（开关、滑块、频道开关）直接注册在父分类上，没有单独的「常规」子分类：父分类本身就是垂直布局，`SettingsPanel:DisplayLayout` 会把该分类布局里的 initializer 交给设置列表显示（`Blizzard_SettingsPanel.lua` 的 `DisplayLayout`）。侧栏里父分类仍是一个条目，点击它就显示这些常规项。
+
+滑块右侧的数值靠原生 formatter：`Settings.CreateSliderOptions` 得到的 options 上调 `SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, fn)`（`Label` 枚举顺序是 Left/Right/Top/Min/Max，Right 取值 2）。不设 formatter 时 `MinimalSliderWithSteppersMixin:FormatValue` 直接返回，滑块右侧什么都不显示。设置值被外部改动（「恢复默认值」）时不会触发滑块的 `OnValueChanged`，所以还要给 initializer 的 data 打上 `reinitializeOnValueChanged = true`。
 
 ### 右键菜单
 

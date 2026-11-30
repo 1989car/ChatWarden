@@ -8,7 +8,6 @@ local L = ns.Locale
 L.ADDON_NAME = "ChatWarden"
 
 -- 设置菜单
-L.CATEGORY_GENERAL = "常规"
 L.CATEGORY_KEYWORDS = "关键词"
 L.CATEGORY_SCORES = "自动评分"
 L.CATEGORY_BLACKLIST = "黑名单"
@@ -34,6 +33,11 @@ L.SLIDER_HALF_LIFE = "半衰期（分钟）"
 L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半。越小恢复越快。"
 L.SLIDER_LOG_LIMIT = "过滤记录条数上限"
 L.SLIDER_LOG_LIMIT_TOOLTIP = "过滤信息 tab 与存档中最多保留多少条记录。"
+
+-- 滑块右侧显示的当前数值
+L.SLIDER_VALUE_THRESHOLD = "%d 分"
+L.SLIDER_VALUE_HALF_LIFE = "%d 分钟"
+L.SLIDER_VALUE_LOG_LIMIT = "%d 条"
 
 L.CHANNEL_GENERAL = "综合频道"
 L.CHANNEL_ZONE = "其它区域频道"

@@ -323,14 +323,13 @@ do
             "父分类应通过 RegisterAddOnCategory 归入插件分类")
 
         local subcategories = category:GetSubcategories()
-        check(type(subcategories) == "table" and #subcategories == 6,
-            "ChatWarden 下应恰好有六个直接子分类")
+        check(type(subcategories) == "table" and #subcategories == 5,
+            "ChatWarden 下应恰好有五个直接子分类")
         if type(subcategories) ~= "table" then
             return
         end
 
         local expected = {
-            { name = "常规", layout = "Vertical" },
             { name = "过滤信息", layout = "Vertical" },
             { name = "关键词", layout = "Canvas" },
             { name = "自动评分", layout = "Canvas" },
@@ -359,7 +358,35 @@ do
             end
         end
 
-        manual("打开“设置 → 插件 → ChatWarden”，目视确认父分类展开/收起、六个子分类缩进与画布内容显示。")
+        -- 常规项直接挂在父分类上：父分类自身的布局里应有 15 项设置（6 开关 + 3 滑块 + 6 频道开关）
+        local parentLayout = SettingsPanel:GetLayout(category)
+        local parentLayoutType = parentLayout and parentLayout:GetLayoutType()
+        local verticalType = SettingsLayoutMixin
+            and SettingsLayoutMixin.LayoutType.Vertical
+        check(parentLayoutType ~= nil and parentLayoutType == verticalType,
+            "ChatWarden 父分类自身应使用 Vertical 布局")
+        local parentInitializers = parentLayout and parentLayout:GetInitializers()
+        check(type(parentInitializers) == "table" and #parentInitializers == 15,
+            "ChatWarden 父分类自身应注册 15 项常规设置（6 开关 + 3 滑块 + 6 频道开关）")
+        if type(parentInitializers) == "table" then
+            local sliderCount, formattedCount = 0, 0
+            for _, initializer in ipairs(parentInitializers) do
+                local data = initializer and initializer.GetData and initializer:GetData()
+                local options = data and data.options
+                if options and options.minValue and options.maxValue then
+                    sliderCount = sliderCount + 1
+                    if options.formatters and options.formatters[2] then
+                        formattedCount = formattedCount + 1
+                    end
+                end
+            end
+            check(sliderCount == 3, "父分类里应有三个滑块")
+            check(formattedCount == 3,
+                "三个滑块都应设置右侧数值 formatter（MinimalSlider 的 Label.Right = 2）")
+        end
+
+        manual("打开“设置 → 插件 → ChatWarden”，目视确认：父分类展开即显示原来的常规内容"
+            .. "（开关、三个滑块、频道开关），滑块右侧显示当前数值；五个子分类缩进与画布内容正常。")
     end)
 
     -- D. 创建独立临时窗验证 API；不传 sourceChatFrame，避免复制或移除主聊天框历史。
