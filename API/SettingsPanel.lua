@@ -14,6 +14,12 @@ local category = nil
 
 local ROW_HEIGHT = 26
 local CONTENT_WIDTH = 560
+-- 行内列宽：名称 200 + 右侧信息 150 + 四个按钮（44+44+32+32）与间距，合计不超过 560
+local LABEL_WIDTH = 200
+local RIGHT_WIDTH = 150
+local BUTTON_WIDTH_TEXT = 44     -- 删除 / 黑名单
+local BUTTON_WIDTH_SCORE = 32    -- +1 / -1
+local BUTTON_GAP = 4
 
 local function db()
     local value = ns.Storage.GetDB()
@@ -98,14 +104,29 @@ local function createScrollList(parent, name)
     addButton:SetSize(80, 22)
     addButton:SetPoint("TOPLEFT", editBox, "TOPRIGHT", 8, 0)
 
+    -- 空列表提示：列表没有内容时显示在 content 顶部
+    local emptyText = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    emptyText:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+    emptyText:SetText("")
+    emptyText:Hide()
+
     return {
         scroll = scroll,
         content = content,
         editBox = editBox,
         addButton = addButton,
         hint = hint,
+        emptyText = emptyText,
         rows = {},
     }
+end
+
+local function createRowButton(row, text, width)
+    local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    button:SetSize(width, 20)
+    button:SetText(text)
+    button:Hide()
+    return button
 end
 
 -- 行对象按序号复用，避免每次重建列表都新增 Frame
@@ -120,40 +141,75 @@ local function acquireRow(list, index)
 
     local label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("LEFT", row, "LEFT", 0, 0)
-    label:SetWidth(280)
+    label:SetWidth(LABEL_WIDTH)
     label:SetJustifyH("LEFT")
 
     local right = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     right:SetPoint("LEFT", label, "RIGHT", 10, 0)
-    right:SetWidth(190)
+    right:SetWidth(RIGHT_WIDTH)
     right:SetJustifyH("LEFT")
 
-    local remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    remove:SetSize(56, 20)
+    -- 按钮在行右侧从右往左依次为：删除、黑名单、-1、+1。
+    -- 关键词与黑名单列表只用到「删除」，其余由 placeRow 隐藏。
+    local remove = createRowButton(row, L.BUTTON_REMOVE, BUTTON_WIDTH_TEXT)
     remove:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-    remove:SetText(L.BUTTON_REMOVE)
+
+    local blacklist = createRowButton(row, L.BUTTON_BLACKLIST, BUTTON_WIDTH_TEXT)
+    blacklist:SetPoint("RIGHT", remove, "LEFT", -BUTTON_GAP, 0)
+
+    local down = createRowButton(row, L.BUTTON_SCORE_DOWN, BUTTON_WIDTH_SCORE)
+    down:SetPoint("RIGHT", blacklist, "LEFT", -BUTTON_GAP, 0)
+
+    local up = createRowButton(row, L.BUTTON_SCORE_UP, BUTTON_WIDTH_SCORE)
+    up:SetPoint("RIGHT", down, "LEFT", -BUTTON_GAP, 0)
 
     row.label = label
     row.right = right
     row.remove = remove
+    row.blacklist = blacklist
+    row.down = down
+    row.up = up
     list.rows[index] = row
     return row
 end
 
-local function placeRow(list, index, text, rightText, onRemove)
+-- 行内按钮的字段名，顺序与从右往左的排布一致
+local ROW_BUTTONS = { "remove", "blacklist", "down", "up" }
+
+-- actions = { remove = fn, blacklist = fn, down = fn, up = fn }
+-- 未提供回调的按钮一律隐藏，这样同一套行对象能同时服务三个列表。
+local function placeRow(list, index, text, rightText, actions)
     local row = acquireRow(list, index)
     row.label:SetText(text)
     row.right:SetText(rightText or "")
-    row.remove:SetScript("OnClick", onRemove)
+
+    actions = actions or {}
+    for i = 1, #ROW_BUTTONS do
+        local button = row[ROW_BUTTONS[i]]
+        local handler = actions[ROW_BUTTONS[i]]
+        button:SetScript("OnClick", handler)
+        if handler then
+            button:Show()
+        else
+            button:Hide()
+        end
+    end
+
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", list.content, "TOPLEFT", 0, -((index - 1) * ROW_HEIGHT))
     row:Show()
     return row
 end
 
-local function finishRows(list, count)
+local function finishRows(list, count, emptyMessage)
     for i = count + 1, #list.rows do
         list.rows[i]:Hide()
+    end
+    if count == 0 and emptyMessage then
+        list.emptyText:SetText(emptyMessage)
+        list.emptyText:Show()
+    else
+        list.emptyText:Hide()
     end
     list.content:SetHeight(math.max(count * ROW_HEIGHT, 1))
 end
@@ -268,18 +324,43 @@ local function rebuildKeywords(current)
     for i, name in ipairs(names) do
         local entry = current.keywords[name]
         if type(entry) == "table" then
-            local rightText = entry.builtin and (tostring(entry.type) .. "（内置）") or tostring(entry.type)
-            placeRow(list, i, name, rightText, function()
-                local value = db()
-                if entry.builtin then
-                    value.removedBuiltin[name] = true
-                end
-                value.keywords[name] = nil
-                SettingsPanel.RebuildLists()
-            end)
+            local rightText = entry.builtin
+                and (tostring(entry.type) .. L.LIST_KEYWORD_BUILTIN_SUFFIX)
+                or tostring(entry.type)
+            placeRow(list, i, name, rightText, {
+                remove = function()
+                    local value = db()
+                    if entry.builtin then
+                        value.removedBuiltin[name] = true
+                    end
+                    value.keywords[name] = nil
+                    SettingsPanel.RebuildLists()
+                end,
+            })
         end
     end
-    finishRows(list, #names)
+    finishRows(list, #names, L.LIST_EMPTY_KEYWORDS)
+end
+
+-- 手动加减分：每次点击都重新取最新存档，避免持有过期引用。
+-- 加到 100 封顶，减到 0 时直接删除该条记录。
+local function adjustScore(key, delta)
+    local value = db()
+    local entry = value.scores[key]
+    if type(entry) ~= "table" then
+        return
+    end
+    local score = (entry.score or 0) + delta
+    if score > 100 then
+        score = 100
+    end
+    if score <= 0 then
+        value.scores[key] = nil
+    else
+        entry.score = score
+        entry.updated = ns.ChatHook.Now()
+    end
+    SettingsPanel.RebuildLists()
 end
 
 local function rebuildScores(current)
@@ -309,13 +390,29 @@ local function rebuildScores(current)
         if #reasonNames > 0 then
             rightText = rightText .. "  " .. string.format(L.LIST_REASON_FORMAT, table.concat(reasonNames, "、"))
         end
-        placeRow(list, i, item.name, rightText, function()
-            local value = db()
-            value.scores[item.key] = nil
-            SettingsPanel.RebuildLists()
-        end)
+        placeRow(list, i, item.name, rightText, {
+            remove = function()
+                local value = db()
+                value.scores[item.key] = nil
+                SettingsPanel.RebuildLists()
+            end,
+            blacklist = function()
+                local value = db()
+                value.blacklist[string.lower(item.key)] = {
+                    name = item.name,
+                    addedAt = ns.ChatHook.Now(),
+                }
+                SettingsPanel.RebuildLists()
+            end,
+            up = function()
+                adjustScore(item.key, 1)
+            end,
+            down = function()
+                adjustScore(item.key, -1)
+            end,
+        })
     end
-    finishRows(list, #entries)
+    finishRows(list, #entries, L.LIST_EMPTY_SCORES)
 end
 
 local function rebuildBlacklist(current)
@@ -344,13 +441,15 @@ local function rebuildBlacklist(current)
 
     local entries = ns.Blacklist.New(current.blacklist):List()
     for i, entry in ipairs(entries) do
-        placeRow(list, i, entry.name, entry.key, function()
-            local value = db()
-            value.blacklist[entry.key] = nil
-            SettingsPanel.RebuildLists()
-        end)
+        placeRow(list, i, entry.name, entry.key, {
+            remove = function()
+                local value = db()
+                value.blacklist[entry.key] = nil
+                SettingsPanel.RebuildLists()
+            end,
+        })
     end
-    finishRows(list, #entries)
+    finishRows(list, #entries, L.LIST_EMPTY_BLACKLIST)
 end
 
 function SettingsPanel.RebuildLists()

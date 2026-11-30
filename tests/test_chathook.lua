@@ -5,7 +5,18 @@ local ChatHook = H.loadModule("API/ChatHook.lua")
 
 local function testDedupeKeyPrefersLineID()
     H.assertEqual(ChatHook.DedupeKey("CHAT_MSG_CHANNEL", "张三", "你好", 12345, 1000),
-        "CHAT_MSG_CHANNEL:12345", "有 lineID 时用 lineID 作去重键")
+        "CHAT_MSG_CHANNEL:12345:", "有 lineID 时用 lineID 作去重键，频道身份缺省为空")
+end
+
+local function testDedupeKeyIncludesChannel()
+    H.assertEqual(ChatHook.DedupeKey("CHAT_MSG_CHANNEL", "张三", "你好", 12345, 1000, "交易"),
+        "CHAT_MSG_CHANNEL:12345:交易", "去重键应带上频道身份")
+end
+
+local function testDedupeKeyDiffersByChannel()
+    local general = ChatHook.DedupeKey("CHAT_MSG_CHANNEL", "张三", "你好", 7, 1000, "综合")
+    local custom = ChatHook.DedupeKey("CHAT_MSG_CHANNEL", "张三", "你好", 7, 1000, "组队")
+    H.assertTrue(general ~= custom, "同 lineID 但不同频道应产生不同键")
 end
 
 local function testDedupeKeyFallsBack()
@@ -22,5 +33,7 @@ local function testDedupeKeyDiffersByLineID()
 end
 
 testDedupeKeyPrefersLineID()
+testDedupeKeyIncludesChannel()
+testDedupeKeyDiffersByChannel()
 testDedupeKeyFallsBack()
 testDedupeKeyDiffersByLineID()

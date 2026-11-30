@@ -34,7 +34,6 @@ L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半。越小恢复越�
 L.SLIDER_LOG_LIMIT = "过滤记录条数上限"
 L.SLIDER_LOG_LIMIT_TOOLTIP = "过滤信息 tab 与存档中最多保留多少条记录。"
 
-L.CHANNEL_HEADER = "过滤频道"
 L.CHANNEL_GENERAL = "综合频道"
 L.CHANNEL_ZONE = "其它区域频道"
 L.CHANNEL_CUSTOM = "自定义频道"
@@ -47,14 +46,19 @@ L.BUTTON_ADD = "添加"
 L.BUTTON_REMOVE = "删除"
 L.BUTTON_CLEAR = "清空"
 L.BUTTON_RESET_SCORES = "清空评分记录"
+L.BUTTON_SCORE_UP = "+1"
+L.BUTTON_SCORE_DOWN = "-1"
+L.BUTTON_BLACKLIST = "黑名单"
 L.INPUT_PLACEHOLDER_KEYWORD = "输入关键词后回车添加"
 L.INPUT_PLACEHOLDER_PLAYER = "输入玩家名后回车添加"
+-- 三个列表的空状态提示，列表为空时显示在内容顶部
 L.LIST_EMPTY_KEYWORDS = "还没有关键词。"
 L.LIST_EMPTY_SCORES = "还没有评分记录。"
 L.LIST_EMPTY_BLACKLIST = "黑名单是空的。"
-L.LIST_SCORE_FORMAT = "%s：%.1f 分"
 L.LIST_SCORE_ONLY_FORMAT = "%.1f 分"
 L.LIST_REASON_FORMAT = "触发：%s"
+-- 内置关键词在列表右侧的标记（只在内置词后追加，不含逗号）
+L.LIST_KEYWORD_BUILTIN_SUFFIX = "（内置）"
 
 L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
 L.CONTEXT_ADD_KEYWORD = "加入关键词"
@@ -83,13 +87,20 @@ L.SIGNAL_NAMES = {
 }
 
 -- 斜杠命令
-L.SLASH_STATUS = "当前生效的设置与评分概览已输出。"
 L.SLASH_RESET_DONE = "评分记录已清空。"
+L.SLASH_USAGE_RESET = "用法：/cw reset scores"
+
+-- /cw test 自检
+L.SELFCHECK_KEYWORD = "包含模式应命中「求代练」"
+L.SELFCHECK_POLICY_PRIVATE = "公会频道应归入私密类"
+L.SELFCHECK_SCORE_BLOCKED = "含联系方式的单条消息在低阈值下应被判为屏蔽"
+L.SELFCHECK_SUMMARY_FMT = "自检：PASS %d / FAIL %d"
+L.SELFCHECK_FAIL_FMT = "自检失败：%s"
+L.SELFCHECK_DEDUPE_SAME = "同 lineID 应产生相同去重键"
+L.SELFCHECK_DEDUPE_DIFF = "不同 lineID 应产生不同去重键"
 
 -- 过滤 tab
 L.TAB_NAME = "过滤信息"
-L.REASON_KEYWORD = "关键词"
-L.REASON_SCORE = "分值"
 L.REASON_BLACKLIST = "黑名单"
 -- 拦截原因文本，格式与设计文档 §4.6 一致
 L.REASON_KEYWORD_FMT = "关键词:%s"

@@ -25,7 +25,7 @@ tests/              离线断言
 | `API/ChatHook.lua` | 过滤器注册/注销、载荷取值、去重、调用 Core 判定 |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
-| `API/ContextMenu.lua` | 聊天玩家链接的右键菜单 |
+| `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |
 | `API/SettingsPanel.lua` | 设置分类、子分类与三个列表编辑器 |
 
 `Core/` 中不得出现 `CreateFrame`、`GetTime`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符，也不使用 `os.time`、`io`、`require`。

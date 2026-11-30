@@ -11,6 +11,8 @@ ns.ChatHook = ns.ChatHook or {}
 local ChatHook = ns.ChatHook
 
 -- 需要注册过滤器的聊天事件
+-- 队长频道是独立事件（不是 CHAT_MSG_PARTY 的重复触发），黑名单要对所有频道生效，
+-- 因此必须一并注册。它们由 Policy 归入私密类。
 local FILTER_EVENTS = {
     "CHAT_MSG_SAY",
     "CHAT_MSG_YELL",
@@ -19,8 +21,11 @@ local FILTER_EVENTS = {
     "CHAT_MSG_CHANNEL",
     "CHAT_MSG_GUILD",
     "CHAT_MSG_PARTY",
+    "CHAT_MSG_PARTY_LEADER",
     "CHAT_MSG_RAID",
+    "CHAT_MSG_RAID_LEADER",
     "CHAT_MSG_INSTANCE_CHAT",
+    "CHAT_MSG_INSTANCE_CHAT_LEADER",
     "CHAT_MSG_OFFICER",
     "CHAT_MSG_COMMUNITIES_CHANNEL",
 }
@@ -35,10 +40,12 @@ function ChatHook.Now()
     return GetTime()
 end
 
--- 去重键：同一 lineID 代表同一条消息实例
-function ChatHook.DedupeKey(event, sender, text, lineID, now)
+-- 去重键：同一 lineID 代表同一条消息实例。
+-- 同一条 lineID 在不同频道（channelBaseName）下是不同的消息，因此把频道身份也拼进键里，
+-- 否则综合频道与某个自定义频道里的同号消息会被误判成重复。
+function ChatHook.DedupeKey(event, sender, text, lineID, now, channelBaseName)
     if lineID and lineID ~= 0 then
-        return string.format("%s:%s", event, tostring(lineID))
+        return string.format("%s:%s:%s", event, tostring(lineID), channelBaseName or "")
     end
     return string.format("%s:%s:%s:%s", event or "", sender or "", text or "", tostring(math.floor(now or 0)))
 end
@@ -73,11 +80,31 @@ local function normalizeSender(rawName)
     return string.lower(rawName), shortName
 end
 
+-- 队伍 / 团队成员判定。UnitInParty / UnitInRaid 接受的是 unitToken（"party1"、"raid3"），
+-- 传玩家名恒为 false，因此只能用载荷里的 GUID 逐个比对。
+local function isGroupMemberByGUID(guid)
+    if type(guid) ~= "string" or guid == "" or not canaccessvalue(guid) then
+        return false
+    end
+    if IsInRaid and IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            if UnitGUID("raid"..i) == guid then return true end
+        end
+    elseif IsInGroup and IsInGroup() then
+        for i = 1, GetNumGroupMembers() do
+            if UnitGUID("party"..i) == guid then return true end
+        end
+    end
+    return false
+end
+
 -- 判断发送者是否属于豁免对象。
--- 注意：UnitInRaid 的返回值在部分状态下是机密值，直接参与布尔判断会报错，
--- 因此先判断 canaccessvalue。好友判定用 pcall 兜住「社交系统未加载」的情况。
+-- 好友判定用 pcall 兜住「社交系统未加载」的情况；队伍与团队统一算「队友」。
 local function senderExemptions(shortName, guid)
     local info = { isFriend = false, isGuildMember = false, isPartyMember = false, isRaidMember = false }
+    local inGroup = isGroupMemberByGUID(guid)
+    info.isPartyMember = inGroup
+    info.isRaidMember = inGroup
     if not shortName then
         return info
     end
@@ -88,16 +115,6 @@ local function senderExemptions(shortName, guid)
     if C_GuildInfo and C_GuildInfo.MemberExistsByName then
         local ok, result = pcall(C_GuildInfo.MemberExistsByName, shortName)
         info.isGuildMember = (ok and result) and true or false
-    end
-    if UnitInParty then
-        local ok, result = pcall(UnitInParty, shortName)
-        info.isPartyMember = (ok and result) and true or false
-    end
-    if UnitInRaid then
-        local ok, result = pcall(UnitInRaid, shortName)
-        if ok and result ~= nil and canaccessvalue(result) then
-            info.isRaidMember = result and true or false
-        end
     end
     return info
 end
@@ -220,7 +237,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     end
 
     local now = ChatHook.Now()
-    local key = ChatHook.DedupeKey(event, senderKey, text, arg11, now)
+    local key = ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9)
     if not markSeen(key) then
         return
     end

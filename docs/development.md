@@ -45,11 +45,15 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 
 ### 过滤器在每个聊天框各调一次
 
-`ChatFrameUtil.AddMessageEventFilter` 注册的回调会在每个聊天框的消息处理里各调用一次，同一条消息可能进回调 N 次。因此 `API/ChatHook.lua` 用 `lineID`（载荷第 11 位）作去重键，同一 `lineID` 只处理一次；`lineID` 缺失或为 0 时退化为「事件 + 发送者 + 文本 + 秒」组合键。去掉这一步会让刷屏者的得分翻倍。
+`ChatFrameUtil.AddMessageEventFilter` 注册的回调会在每个聊天框的消息处理里各调用一次，同一条消息可能进回调 N 次。因此 `API/ChatHook.lua` 用 `lineID`（载荷第 11 位）作去重键，同一 `lineID` 只处理一次；键里还拼上频道身份（载荷第 9 位 `channelBaseName`），避免不同频道的同号消息被误判成重复；`lineID` 缺失或为 0 时退化为「事件 + 发送者 + 文本 + 秒」组合键。去掉这一步会让刷屏者的得分翻倍。
 
 ### 机密值
 
-聊天锁定期间消息内容与玩家名都是机密值，直接参与字符串操作会报错。暴雪的过滤器包装层会先做 `canaccessvalue` 判断，不可访问时不调用我们的回调；`API/ChatHook.lua` 里仍保留自己的 `canaccessvalue` 前置检查，且 `UnitInRaid` 这类可能返回机密值的调用统一用 `pcall` 包裹后再判断。
+聊天锁定期间消息内容与玩家名都是机密值，直接参与字符串操作会报错。暴雪的过滤器包装层会先做 `canaccessvalue` 判断，不可访问时不调用我们的回调；`API/ChatHook.lua` 里仍保留自己的 `canaccessvalue` 前置检查，且用 `lineID` 以外可能为机密值的载荷（如 `guid`）前同样先判断。
+
+### 队伍与团队豁免用 GUID 判定
+
+`UnitInParty` / `UnitInRaid` 接受的是 unitToken（`"party1"`、`"raid3"`），传玩家名恒为 false。因此 `API/ChatHook.lua` 用载荷第 12 位 `guid` 逐个比对 `UnitGUID("raid"..i)` / `UnitGUID("party"..i)` 判定队伍与团队成员。
 
 ### 过滤信息 tab 的三处修正
 
@@ -59,7 +63,7 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 2. 隐藏并禁用 `frame.editBox`——否则玩家在窗口里按回车会走到 `SendChatMessage` 并失败。
 3. 不注册任何消息组——`CHAT_WARDEN_FILTERED` 不在 `ChatTypeGroup` 里，`AddMessageGroup` 是空操作，窗口内容完全由插件写入。
 
-关闭「启用过滤信息 tab」只是停止写入，不销毁窗口；窗口被玩家关掉后下次写入会重新创建。
+关闭「启用过滤信息 tab」只是停止写入，不销毁窗口。窗口被玩家关闭后 `frame.inUse` 会变回 false，下次写入时 `FilteredTab.Ensure()` 会重新取一个临时窗（FCF 会复用已关闭的那个）并把存档里最近 `logLimit` 条记录回填进去，避免玩家看到空窗；窗口显示条数同样用 `SetMaxLines(logLimit)` 对齐存档上限。
 
 ### 设置菜单的两级折叠
 
@@ -67,7 +71,13 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 
 ### 右键菜单
 
-`EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkClick", cb)` 的回调第一个参数是注册者 owner（未显式指定时是内部生成的 ID），之后才是 `(chatFrame, link, text, button)`。菜单用 `MenuUtil.CreateContextMenu`；`Menu.ModifyMenu` 不能为聊天消息新建菜单。
+聊天里右键玩家名，暴雪会走 `FriendsFrame_ShowDropdown` → `UnitPopup_OpenMenu("FRIEND"/"FRIEND_OFFLINE", contextData)`，菜单根描述符的 tag 是 `MENU_UNIT_FRIEND` / `MENU_UNIT_FRIEND_OFFLINE`（`UnitPopupShared.lua` 里 `SetTag("MENU_UNIT_"..which, contextData)`）。因此插件用 `Menu.ModifyMenu(tag, callback)` 往这套菜单里追加条目，回调签名是 `(ownerRegion, rootDescription, contextData)`，玩家名取自 `contextData.name`（可能带 `-Realm`）。`Menu.ModifyMenu` 对已生成与后续生成的同 tag 菜单都生效，不需要自己弹菜单。
+
+不要再用 `EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkClick", ...)` 自建菜单：`Menu.ModifyMenu` 只能改已有的 tag，为聊天消息新建菜单会与暴雪玩家菜单同时弹出、互相干扰。
+
+### 自定义 chatType 的 ChatTypeInfo
+
+任何 `FCF_OpenTemporaryWindow` 调用之前，`API/FilteredTab.lua` 必须在文件加载时补登记 `ChatTypeInfo["CHAT_WARDEN_FILTERED"]`（含 `r`/`g`/`b`）。`FCF_SetTemporaryWindowType` 会无条件读 `ChatTypeInfo[chatType].r/g/b` 给标签上色，缺这条会在创建窗口时直接报错。
 
 ### 目标客户端
 

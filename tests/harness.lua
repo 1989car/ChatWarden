@@ -15,6 +15,12 @@ end
 
 H.loadModule = loadModule
 
+-- 以指定插件私有表加载 API 层文件：file 里的 `local ADDON_NAME, ns = ...` 会拿到 ns
+function H.loadModuleWithNS(path, ns)
+    local chunk = assert(loadfile(path))
+    return chunk("ChatWarden", ns)
+end
+
 function H.assertEqual(actual, expected, message)
     if actual == expected then
         H.passed = H.passed + 1

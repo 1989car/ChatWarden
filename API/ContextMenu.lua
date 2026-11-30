@@ -1,4 +1,10 @@
--- 聊天消息右键菜单：把发言玩家加入黑名单或关键词列表。
+-- 玩家菜单：把发言玩家加入黑名单或关键词列表。
+--
+-- 聊天里的右键菜单由暴雪的好友框架弹出：FriendsFrame_ShowDropdown 组好 contextData
+-- 后调用 UnitPopup_OpenMenu("FRIEND"/"FRIEND_OFFLINE", contextData)，
+-- 建出的菜单根描述符 tag 为 "MENU_UNIT_FRIEND" / "MENU_UNIT_FRIEND_OFFLINE"
+-- （UnitPopupShared.lua:110）。Menu.ModifyMenu 对这些 tag 的后续菜单持续生效
+-- （Menu.lua:2767-2788 会同时处理已生成与将来生成的菜单），因此不需要自己弹菜单。
 local _, ns = ...
 
 ns.ContextMenu = ns.ContextMenu or {}
@@ -7,52 +13,40 @@ local ContextMenu = ns.ContextMenu
 
 local registered = false
 
--- 聊天里的玩家链接形如：
---   player:名字-Realm
---   player:名字-Realm:lineID:chatType:chatTarget
-local function parsePlayerName(link)
-    if type(link) ~= "string" then
-        return nil
-    end
-    local linkType, options = string.match(link, "^([^:]+):(.+)$")
-    if linkType ~= "player" then
-        return nil
-    end
-    local name = string.match(options, "^([^:]+)")
-    if not name or name == "" then
-        return nil
-    end
-    return name
+-- 在线与离线好友共用一套菜单内容
+local MENU_TAGS = { "MENU_UNIT_FRIEND", "MENU_UNIT_FRIEND_OFFLINE" }
+
+local function addToBlacklist(name)
+    local db = ns.Storage.GetDB()
+    ns.Storage.EnsureDefaults(db)
+    db.blacklist[string.lower(name)] = { name = name, addedAt = ns.ChatHook.Now() }
+    ns.SettingsPanel.RebuildLists()
 end
 
--- EventRegistry 的回调第一个参数是注册者 owner（未显式指定时是内部生成的 ID），
--- 之后才是 TriggerEvent 的实际参数：chatFrame, link, text, button。
-local function onHyperlinkClick(owner, chatFrame, link, text, button)
-    if button ~= "RightButton" then
+local function addToKeywords(name)
+    local db = ns.Storage.GetDB()
+    ns.Storage.EnsureDefaults(db)
+    db.keywords[name] = db.keywords[name] or { type = "包含", builtin = false }
+    ns.SettingsPanel.RebuildLists()
+end
+
+-- 回调签名由 Menu.ModifyMenu 决定：callback(ownerRegion, rootDescription, contextData)
+local function modifyPlayerMenu(ownerRegion, rootDescription, contextData)
+    if not rootDescription or type(contextData) ~= "table" then
         return
     end
-    local playerName = parsePlayerName(link)
-    if not playerName then
+    -- contextData.name 是带 realm 的完整名（可能是「名字-Realm」），空值时无法定位玩家
+    local name = contextData.name
+    if type(name) ~= "string" or name == "" then
         return
     end
 
-    MenuUtil.CreateContextMenu(chatFrame, function(owner, rootDescription)
-        rootDescription:SetTag("MENU_CHATWARDEN_PLAYER")
-        rootDescription:CreateTitle(playerName)
+    rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_BLACKLIST, function()
+        addToBlacklist(name)
+    end)
 
-        rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_BLACKLIST, function()
-            local db = ns.Storage.GetDB()
-            ns.Storage.EnsureDefaults(db)
-            db.blacklist[string.lower(playerName)] = { name = playerName, addedAt = ns.ChatHook.Now() }
-            ns.SettingsPanel.RebuildLists()
-        end)
-
-        rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_KEYWORD, function()
-            local db = ns.Storage.GetDB()
-            ns.Storage.EnsureDefaults(db)
-            db.keywords[playerName] = db.keywords[playerName] or { type = "包含", builtin = false }
-            ns.SettingsPanel.RebuildLists()
-        end)
+    rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_KEYWORD, function()
+        addToKeywords(name)
     end)
 end
 
@@ -60,6 +54,8 @@ function ContextMenu.Register()
     if registered then
         return
     end
-    EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkClick", onHyperlinkClick)
+    for _, tag in ipairs(MENU_TAGS) do
+        Menu.ModifyMenu(tag, modifyPlayerMenu)
+    end
     registered = true
 end

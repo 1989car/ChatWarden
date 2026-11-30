@@ -39,6 +39,11 @@ local function onAddonLoaded()
     ns.SettingsPanel.Register()
     ns.ContextMenu.Register()
 
+    -- 预热过滤信息窗口：避免第一次拦截消息时在聊天回调里创建聊天窗
+    if db.settings.filteredTabEnabled then
+        ns.FilteredTab.Ensure()
+    end
+
     if db.settings.enabled then
         ns.ChatHook.Enable()
     end
@@ -72,6 +77,56 @@ local function printStatus()
     end
 end
 
+-- /cw test：跑一组不依赖客户端状态的断言，把结果打印给玩家
+local function runSelfCheck()
+    local L = ns.Locale
+    local passed = 0
+    local failures = {}
+
+    local function check(condition, name)
+        if condition then
+            passed = passed + 1
+        else
+            failures[#failures + 1] = name
+        end
+    end
+
+    local ok, err = pcall(function()
+        -- 去重：同一条消息（同 lineID + 同频道）只处理一次
+        local first = ns.ChatHook.DedupeKey("CHAT_MSG_SAY", "张三", "你好", 1, 0, "综合")
+        local again = ns.ChatHook.DedupeKey("CHAT_MSG_SAY", "张三", "你好", 1, 0, "综合")
+        local other = ns.ChatHook.DedupeKey("CHAT_MSG_SAY", "张三", "你好", 2, 0, "综合")
+        check(first == again, L.SELFCHECK_DEDUPE_SAME)
+        check(first ~= other, L.SELFCHECK_DEDUPE_DIFF)
+
+        -- 关键词：默认「包含」模式应命中子串
+        local filter = ns.KeywordFilter.New({ ["代练"] = { type = "包含" } })
+        check(filter:Match("求代练") ~= nil, L.SELFCHECK_KEYWORD)
+
+        -- 频道分类：公会归入私密类（默认豁免）
+        check(ns.Policy.Classify("CHAT_MSG_GUILD") == "private", L.SELFCHECK_POLICY_PRIVATE)
+
+        -- 评分阈值：一条含 QQ 号的消息在低阈值下应被屏蔽
+        local engine = ns.ScoreEngine.New()
+        ns.ScoreEngine.SetConfig(engine, {
+            threshold = 5,
+            halfLifeMinutes = 10,
+            keywordCountsAsScore = true,
+        })
+        local entry = { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
+        local result = ns.ScoreEngine.Evaluate(engine, entry, { text = "加qq123456" }, 0)
+        check(result ~= nil and result.blocked == true, L.SELFCHECK_SCORE_BLOCKED)
+    end)
+    if not ok then
+        failures[#failures + 1] = string.format(L.PLUGIN_ERROR, tostring(err))
+    end
+
+    printToPlayer(string.format(L.SELFCHECK_SUMMARY_FMT, passed, #failures))
+    for i = 1, #failures do
+        printToPlayer(string.format(L.SELFCHECK_FAIL_FMT, failures[i]))
+    end
+end
+
 local function handleSlash(input)
     local command = string.match(input or "", "^%s*([^%s]+)")
     command = command and string.lower(command) or ""
@@ -89,19 +144,10 @@ local function handleSlash(input)
             ns.SettingsPanel.RebuildLists()
             printToPlayer(ns.Locale.SLASH_RESET_DONE)
         else
-            printToPlayer("用法: /cw reset scores")
+            printToPlayer(ns.Locale.SLASH_USAGE_RESET)
         end
     elseif command == "test" then
-        local ok, err = pcall(function()
-            local db = ns.Storage.GetDB()
-            ns.Storage.EnsureDefaults(db)
-            local filter = ns.KeywordFilter.New(db.keywords)
-            local hit = filter:Match("求代练的联系方式")
-            printToPlayer("关键词匹配测试: " .. tostring(hit))
-        end)
-        if not ok then
-            printToPlayer(string.format(ns.Locale.PLUGIN_ERROR, tostring(err)))
-        end
+        runSelfCheck()
     else
         ns.SettingsPanel.Open()
     end
