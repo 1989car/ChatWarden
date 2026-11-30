@@ -15,7 +15,7 @@
 
 | # | 操作步骤 | 预期结果 | 结果（待填） |
 | --- | --- | --- | --- |
-| 1.1 | 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`，确认 `ChatWarden.toc` 在该目录根部；角色选择界面打开「插件」列表 | 列表中出现 ChatWarden，未被标记为过期或不兼容，勾选状态可以保存 | |
+| 1.1 | 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时可用 link 模式的目录联接，见 [开发与测试](development.md#link-模式开发流程)），确认 `ChatWarden.toc` 在该目录根部；角色选择界面打开「插件」列表 | 列表中出现 ChatWarden，未被标记为过期或不兼容，勾选状态可以保存 | |
 | 1.2 | 进入游戏并执行 `/reload` | 无 Lua 报错弹窗；聊天框没有出现 `ChatWarden 内部错误：...` | |
 | 1.3 | 执行 `/cw status` | 输出 `ChatWarden: 启用=true 关键词=true 评分=true 过滤tab=true 阈值=10 半衰期=10分钟`，下一行是 `评分记录 0 条` | |
 | 1.4 | 退出客户端，打开 `WTF/Account/<账号>/SavedVariables/ChatWardenDB.lua` | 文件存在；`version = 2`；含 `settings`、`keywords`（14 条内置词，均为 `type = "包含"`、`builtin = true`，且带 `action`：7 条 `"block"`、7 条 `"score"`）、`removedBuiltin`、`blacklist`、`whitelist`、`scores`、`filteredLog` | |

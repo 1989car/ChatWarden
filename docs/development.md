@@ -35,11 +35,54 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 
 逐项操作与判定标准见 [游戏内手工验证清单](verification-checklist.md)；下面只是最短的冒烟路径。
 
-1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`。
+1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时推荐用下面的 link 模式，免拷贝）。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
 3. 用 `/cw status` 确认设置与评分概览，`/cw tab` 确认过滤窗口能显示。
 4. 打开「设置 → 插件 → ChatWarden」，确认五个子分类都在、两级折叠正常。
 5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
+
+## link 模式开发流程
+
+用 NTFS 目录联接（junction）把游戏的插件目录指向仓库，让工作区与客户端读同一份文件：
+
+```powershell
+$repo = 'D:\path\to\ChatWarden'   # 改成你这份仓库的实际路径
+
+New-Item -ItemType Junction `
+  -Path 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ChatWarden' `
+  -Target $repo
+```
+
+### 建立与检查
+
+```powershell
+Get-Item 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ChatWarden' |
+  Select-Object FullName, LinkType, Target
+```
+
+`LinkType` 应为 `Junction`，`Target` 指向仓库根。联接创建不需要管理员权限（`Interface\AddOns` 对 `BUILTIN\Users` 是 FullControl）；若被工具的文件沙箱拦下，需要对该命令单独放行工作区外写入。
+
+客户端的插件列表是在启动时枚举的，所以**首次启用联接必须完整重启游戏**，不是 `/reload`。
+
+### 迭代节奏
+
+| 改动 | 生效方式 |
+| --- | --- |
+| 改 `Core/`、`API/`、`ChatWarden.lua` 里的 Lua | `/reload` 即可 |
+| 新增或删除 Lua 文件 | 完整重启游戏（还要同步改 `ChatWarden.toc`） |
+| 改 `ChatWarden.toc` | 完整重启游戏 |
+
+改 Lua 后用 `/reload` 走的是客户端的重载路径：它会重建插件命名空间并完整初始化，比单文件热载更干净。
+
+### 移除
+
+只删联接、保留仓库文件：
+
+```powershell
+Remove-Item 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ChatWarden' -Recurse -Force
+```
+
+PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删除链接本身，不会递归删除目标目录里的文件；删完可用 `Test-Path` 确认仓库目录仍在。
 
 ## Forever 适配注意事项
 

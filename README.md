@@ -24,6 +24,33 @@
 
 把仓库目录放到客户端的 `Interface/AddOns/ChatWarden`，确保 `ChatWarden.toc` 位于该目录根部，然后重启客户端或 `/reload`。
 
+### link 模式（开发用，目录联接）
+
+不想来回拷贝文件时，可以把游戏目录里的 `ChatWarden` 做成指向仓库的 **NTFS 目录联接（junction）**。文件只有一份、始终留在仓库里，改完直接 `/reload` 就能看到效果：
+
+```powershell
+$repo = 'D:\path\to\ChatWarden'   # 改成你这份仓库的实际路径
+
+New-Item -ItemType Junction `
+  -Path 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ChatWarden' `
+  -Target $repo
+```
+
+要点：
+
+- **不需要管理员权限**：客户端的 `Interface\AddOns` 目录对 `BUILTIN\Users` 已是 FullControl，普通用户即可创建联接。若创建时报「访问被拒绝」，先确认路径拼写与目标目录是否存在。
+- **只有一份文件**：联接指向仓库，仓库里的改动立即对游戏生效，不会出现两份不同步的副本。
+- **改 Lua 用 `/reload` 即可**；但**新增文件或改 `ChatWarden.toc` 必须完整重启游戏**——运行中的客户端不会重新枚举插件目录，新文件不会出现在 `.toc` 的加载列表里。
+- **移除联接**（保留仓库文件）：删掉联接本身即可，PowerShell 5.1 的 `Remove-Item` 与 `cmd /c rmdir` 都只删链接、不动目标目录：
+
+  ```powershell
+  Remove-Item 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ChatWarden' -Recurse -Force
+  ```
+
+- 联接是纯文件系统功能，不需要游戏侧的安装工具，也不影响插件本身的行为。
+
+详见 [开发与测试](docs/development.md) 的「link 模式开发流程」。
+
 ## 斜杠命令
 
 | 命令 | 作用 |
