@@ -66,9 +66,44 @@ local function testExemptSwitchOff()
     H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.whisper, s, { isFriend = true }), "关闭豁免后好友密语也被检查")
 end
 
-local function testPublicChannelFriendStillInspected()
-    -- 好友在公共频道里仍可能被垃圾信息刷屏，因此不豁免
-    H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, settingsWith(), { isFriend = true }), "公共频道不豁免好友")
+-- 豁免作用于所有受检频道：公共频道里的好友、公会成员、队友、团队成员都不检查
+local function testPublicChannelExemptsFriends()
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, settingsWith(), { isFriend = true }), "综合频道豁免好友")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, settingsWith(), { isGuildMember = true }), "综合频道豁免公会成员")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.yell, settingsWith(), { isPartyMember = true }), "喊话频道豁免队友")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.say, settingsWith(), { isRaidMember = true }), "说频道豁免团队成员")
+    local stranger = { isFriend = false, isGuildMember = false, isPartyMember = false, isRaidMember = false }
+    H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, settingsWith(), stranger), "综合频道仍检查陌生人")
+end
+
+local function testPublicChannelExemptSwitchOff()
+    local s = settingsWith({ exemptFriends = false })
+    H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, s, { isFriend = true }), "关闭豁免后综合频道检查好友")
+    H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.say, s, { isPartyMember = true }), "关闭豁免后说频道检查队友")
+end
+
+-- 频道开关优先于一切：关闭的频道里陌生人也不检查，与豁免判定无关
+local function testChannelSwitchBeatsExempt()
+    local s = settingsWith()
+    s.channels.general = false
+    local stranger = { isFriend = false, isGuildMember = false, isPartyMember = false, isRaidMember = false }
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, s, stranger), "综合频道关闭后陌生人不检查")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, s, { isFriend = true }), "综合频道关闭后好友也不检查")
+    s.exemptFriends = false
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, s, stranger), "频道关闭优先于豁免开关")
+end
+
+-- 私密频道整体豁免，与发送者身份无关
+local function testPrivateExemptIgnoresSender()
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.private, settingsWith(), { isFriend = true }), "私密频道豁免好友")
+    local stranger = { isFriend = false, isGuildMember = false, isPartyMember = false, isRaidMember = false }
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.private, settingsWith(), stranger), "私密频道豁免陌生人")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.private, settingsWith({ exemptFriends = false }), stranger), "关闭豁免后私密频道仍豁免")
+end
+
+local function testMissingSettingsAndSender()
+    H.assertTrue(Policy.ShouldInspect(Policy.CHANNEL_KINDS.general, nil, nil), "缺省设置与发送者不崩")
+    H.assertFalse(Policy.ShouldInspect(Policy.CHANNEL_KINDS.private, nil, nil), "缺省参数下私密仍豁免")
 end
 
 testClassifyPrivateEvents()
@@ -79,4 +114,8 @@ testChannelSwitchDisables()
 testWhisperExemptsFriends()
 testGuildPartyRaidExempt()
 testExemptSwitchOff()
-testPublicChannelFriendStillInspected()
+testPublicChannelExemptsFriends()
+testPublicChannelExemptSwitchOff()
+testChannelSwitchBeatsExempt()
+testPrivateExemptIgnoresSender()
+testMissingSettingsAndSender()

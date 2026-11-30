@@ -1,4 +1,6 @@
 -- 频道分类与豁免判定。纯逻辑：输入事件名与已知的频道信息，输出是否需要检查。
+-- 豁免语义：私密频道整体豁免；频道开关优先于豁免；「豁免好友与队友」作用于所有
+-- 受检频道（公共频道、说、喊、密语），与设置项文案「不参与过滤与计分」一致。
 local M = {}
 
 local Policy = M
@@ -46,6 +48,10 @@ function Policy.Classify(event, context)
     return Policy.CHANNEL_KINDS.private
 end
 
+-- 是否需要检查这条消息。判定顺序：
+-- 1. 私密频道（公会、小队、团队、实例、官员、社区）整体豁免；
+-- 2. 频道开关关闭即不检查，优先级高于豁免；
+-- 3. 开了「豁免好友与队友」时，好友、公会成员、队伍与团队成员在所有受检频道都不检查。
 function Policy.ShouldInspect(kind, settings, senderInfo)
     if kind == Policy.CHANNEL_KINDS.private then
         return false
@@ -57,11 +63,8 @@ function Policy.ShouldInspect(kind, settings, senderInfo)
         return false
     end
 
-    if kind == Policy.CHANNEL_KINDS.whisper then
-        local exempt = settings.exemptFriends
-        if exempt == false then
-            return true
-        end
+    -- 豁免作用于所有受检频道，不限于密语：公共频道里的好友同样豁免。
+    if settings.exemptFriends ~= false then
         senderInfo = senderInfo or {}
         if senderInfo.isFriend or senderInfo.isGuildMember
             or senderInfo.isPartyMember or senderInfo.isRaidMember then

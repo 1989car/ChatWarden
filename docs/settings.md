@@ -12,7 +12,7 @@
 | 启用关键词过滤 | `keywordEnabled` | 开 | 是否用关键词列表拦截消息 | `API/ChatHook.lua` 的 `buildDecision` |
 | 启用自动评分 | `scoreEnabled` | 开 | 是否对消息累加评分并按阈值拦截 | `API/ChatHook.lua` 的 `buildDecision` |
 | 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
-| 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分 | `Core/Policy.lua` 的 `ShouldInspect` |
+| 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分。作用于所有受检频道（综合、其它区域、自定义频道、说、喊、密语），公共频道同样豁免 | `Core/Policy.lua` 的 `ShouldInspect` |
 | 关键词命中计入评分 | `keywordCountsAsScore` | 开 | 关键词命中时是否给发送者加分（关闭后照常拦截，只是不计分） | `Core/ScoreEngine.lua` 的 `copyConfig`，`API/ChatHook.lua` 的 `buildDecision` |
 | 屏蔽阈值 | `threshold` | 10 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
 | 半衰期（分钟） | `halfLifeMinutes` | 10 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
@@ -29,9 +29,11 @@
 | 自定义频道 | `custom` | `CHAT_MSG_CHANNEL` 且频道类型为 `Enum.PermanentChatChannelType.Custom` |
 | 说 | `say` | `CHAT_MSG_SAY` |
 | 喊 | `yell` | `CHAT_MSG_YELL` |
-| 密语 | `whisper` | `CHAT_MSG_WHISPER`、`CHAT_MSG_BN_WHISPER`，默认只检查陌生人 |
+| 密语 | `whisper` | `CHAT_MSG_WHISPER`、`CHAT_MSG_BN_WHISPER`，默认开了「豁免好友与队友」时只检查陌生人 |
 
 公会、小队、团队、实例聊天不在开关范围内——它们恒定豁免，不过滤也不记分。
+
+频道开关关闭时该频道一律不检查，优先级高于「豁免好友与队友」；豁免规则则只决定「这个人是否检查」，对上面六个受检频道一视同仁（公共频道里的好友、队友同样不拦不计分）。
 
 ## 关键词
 
