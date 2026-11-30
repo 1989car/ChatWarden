@@ -15,9 +15,9 @@ ChatWarden 是一个魔兽世界（World of Warcraft）插件项目。
 
 魔兽世界界面自定义（UI/API）的权威参考：
 
-**<https://warcraft.wiki.gg/wiki/Warcraft_Wiki:Interface_customization>**
+- **<https://warcraft.wiki.gg/wiki/Warcraft_Wiki:Interface_customization>**
 
-**本项目根目录下的'wow-ui-source-forever'**
+- **本项目根目录下的'wow-ui-source-forever'**
 
 涵盖：插件结构（`.toc`）、事件系统、Widget API、FrameXML、脱字符与聊天系统、宏与斜杠命令等。编写或查阅 API 时以此为第一来源。
 
