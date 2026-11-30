@@ -330,10 +330,11 @@ end
 
 local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12)
     local db = ns.Storage.GetDB()
-    if type(db) ~= "table" then
+    -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
+    -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
+    if type(db) ~= "table" or type(db.settings) ~= "table" or type(db.scores) ~= "table" then
         return
     end
-    ns.Storage.EnsureDefaults(db)
     local settings = db.settings
     if not settings.enabled then
         return

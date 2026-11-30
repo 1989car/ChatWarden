@@ -18,7 +18,7 @@ tests/              离线断言
 | --- | --- |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、v1→v2 迁移与版本号 |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
-| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定 |
+| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化 |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
@@ -47,6 +47,7 @@ tests/              离线断言
    │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
    │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
    ├─ Policy.ShouldInspect → 不管辖则放行
+   ├─ 短窗口重复（15 秒内同文本）→ 拦截，原因「重复消息」
    ├─ 关键词：block 词 → 拦截；score 词 → 只计分
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │

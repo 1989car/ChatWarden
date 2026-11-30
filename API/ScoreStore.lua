@@ -106,6 +106,8 @@ function ScoreStore.Start()
     end
     timer = C_Timer.NewTicker(WRITE_INTERVAL, function()
         ScoreStore.Flush()
+        -- 顺带清理短窗口记录，避免长时间运行后 db.recentMessages 随玩家数增长
+        ns.ChatHook.PruneRecentMessages(db(), ns.ChatHook.Now())
     end)
 end
 
