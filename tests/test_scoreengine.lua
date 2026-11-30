@@ -14,6 +14,12 @@ local function newEntry()
     return { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
 end
 
+local function testNormalizeRemovesAllWhitespace()
+    H.assertEqual(ScoreEngine.NormalizeText("求 带 本"), "求带本", "归一化应删除所有空白")
+    H.assertEqual(ScoreEngine.NormalizeText("  求带本  "), "求带本", "首尾空白也应删除")
+    H.assertEqual(ScoreEngine.NormalizeText("a b\tc"), "abc", "制表符同样删除")
+end
+
 local function testContactInfoScores()
     local e = newEngine()
     local entry = newEntry()
@@ -336,6 +342,7 @@ local function testNegativeElapsedDecaysToZero()
     H.assertEqual(ScoreEngine.DecayedScore(e, entry, 500), 0, "负 elapsed 应衰减到 0")
 end
 
+testNormalizeRemovesAllWhitespace()
 testLongDigitRunDetected()
 testNegativeElapsedDecaysToZero()
 testRepeatWithinWindowCounts()

@@ -38,7 +38,8 @@ function ScoreEngine.SetConfig(engine, config)
     engine.config = copyConfig(config)
 end
 
--- 归一化文本用于重复检测：去掉首尾空白、压缩连续空白、转小写。
+-- 归一化文本用于重复检测：去掉首尾空白、删除所有空白字符、转小写。
+-- 空格与制表符都会被删除，因此仅靠插入空格无法绕过重复检测。
 -- 短窗口否决复用同一套规则，避免出现两份不一致的「什么算同一条消息」。
 local function normalizeText(text)
     if type(text) ~= "string" then
@@ -46,7 +47,7 @@ local function normalizeText(text)
     end
     local lowered = string.lower(text)
     local trimmed = string.gsub(lowered, "^%s*(.-)%s*$", "%1")
-    local collapsed = string.gsub(trimmed, "%s+", " ")
+    local collapsed = string.gsub(trimmed, "%s+", "")
     return collapsed
 end
 
