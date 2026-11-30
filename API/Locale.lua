@@ -1,0 +1,98 @@
+-- 全部界面文本（简体中文）。
+local _, ns = ...
+
+ns.Locale = ns.Locale or {}
+
+local L = ns.Locale
+
+L.ADDON_NAME = "ChatWarden"
+
+-- 设置菜单
+L.CATEGORY_GENERAL = "常规"
+L.CATEGORY_KEYWORDS = "关键词"
+L.CATEGORY_SCORES = "自动评分"
+L.CATEGORY_BLACKLIST = "黑名单"
+L.CATEGORY_FILTERED = "过滤信息"
+
+L.TOGGLE_ENABLED = "启用插件"
+L.TOGGLE_ENABLED_TOOLTIP = "总开关。关闭后插件不处理任何聊天消息。"
+L.TOGGLE_KEYWORD = "启用关键词过滤"
+L.TOGGLE_KEYWORD_TOOLTIP = "按关键词列表过滤聊天消息。"
+L.TOGGLE_SCORE = "启用自动评分"
+L.TOGGLE_SCORE_TOOLTIP = "对玩家聊天行为打分，超过阈值的玩家被屏蔽，分值随时间衰减。"
+L.TOGGLE_FILTERED_TAB = "启用过滤信息 tab"
+L.TOGGLE_FILTERED_TAB_TOOLTIP = "被过滤的消息全部显示在这个聊天 tab 中。"
+L.TOGGLE_EXEMPT_FRIENDS = "豁免好友与队友"
+L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP = "好友、公会成员、队伍与团队成员不参与过滤与计分。"
+L.TOGGLE_KEYWORD_COUNTS = "关键词命中计入评分"
+L.TOGGLE_KEYWORD_COUNTS_TOOLTIP = "命中关键词的消息也给发送者加分。"
+
+L.SLIDER_THRESHOLD = "屏蔽阈值"
+L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"
+L.SLIDER_HALF_LIFE = "半衰期（分钟）"
+L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半。越小恢复越快。"
+L.SLIDER_LOG_LIMIT = "过滤记录条数上限"
+L.SLIDER_LOG_LIMIT_TOOLTIP = "过滤信息 tab 与存档中最多保留多少条记录。"
+
+L.CHANNEL_HEADER = "过滤频道"
+L.CHANNEL_GENERAL = "综合频道"
+L.CHANNEL_ZONE = "其它区域频道"
+L.CHANNEL_CUSTOM = "自定义频道"
+L.CHANNEL_SAY = "说"
+L.CHANNEL_YELL = "喊"
+L.CHANNEL_WHISPER = "密语"
+L.CHANNEL_PRIVATE = "私密"
+
+L.BUTTON_ADD = "添加"
+L.BUTTON_REMOVE = "删除"
+L.BUTTON_CLEAR = "清空"
+L.BUTTON_RESET_SCORES = "清空评分记录"
+L.INPUT_PLACEHOLDER_KEYWORD = "输入关键词后回车添加"
+L.INPUT_PLACEHOLDER_PLAYER = "输入玩家名后回车添加"
+L.LIST_EMPTY_KEYWORDS = "还没有关键词。"
+L.LIST_EMPTY_SCORES = "还没有评分记录。"
+L.LIST_EMPTY_BLACKLIST = "黑名单是空的。"
+L.LIST_SCORE_FORMAT = "%s：%.1f 分"
+L.LIST_SCORE_ONLY_FORMAT = "%.1f 分"
+L.LIST_REASON_FORMAT = "触发：%s"
+
+L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
+L.CONTEXT_ADD_KEYWORD = "加入关键词"
+
+-- 频道种类的显示名。键与 Core/Policy.lua 的 CHANNEL_KINDS 一致，
+-- 写入过滤 tab 时把内部种类名换成中文。
+L.KIND_NAMES = {
+    general = L.CHANNEL_GENERAL,
+    zone = L.CHANNEL_ZONE,
+    custom = L.CHANNEL_CUSTOM,
+    say = L.CHANNEL_SAY,
+    yell = L.CHANNEL_YELL,
+    whisper = L.CHANNEL_WHISPER,
+    private = L.CHANNEL_PRIVATE,
+}
+
+-- 评分信号的中文显示名。Core 层只导出信号种类（ns.ScoreEngine.SIGNAL_KINDS），
+-- 显示名集中在这里——符合「界面文本集中在 API/Locale.lua」的约束。
+L.SIGNAL_NAMES = {
+    repeatContent = "重复内容",
+    floodRate = "刷屏速率",
+    contact = "垃圾联系方式",
+    link = "链接",
+    garbage = "无意义字符",
+    keyword = "关键词命中",
+}
+
+-- 斜杠命令
+L.SLASH_STATUS = "当前生效的设置与评分概览已输出。"
+L.SLASH_RESET_DONE = "评分记录已清空。"
+
+-- 过滤 tab
+L.TAB_NAME = "过滤信息"
+L.REASON_KEYWORD = "关键词"
+L.REASON_SCORE = "分值"
+L.REASON_BLACKLIST = "黑名单"
+-- 拦截原因文本，格式与设计文档 §4.6 一致
+L.REASON_KEYWORD_FMT = "关键词:%s"
+L.REASON_SCORE_FMT = "分值 %.1f ≥ %.0f"
+L.FILTERED_LOG_FORMAT = "[%s] [%s] %s (%s) %s"
+L.PLUGIN_ERROR = "ChatWarden 内部错误：%s"

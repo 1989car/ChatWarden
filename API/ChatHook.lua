@@ -1,0 +1,270 @@
+-- 聊天过滤器接入：注册过滤器、提取字段、去重、调用 Core 层判定。
+--
+-- 双环境文件：在游戏里由 .toc 加载，此时 ... 是插件私有表；
+-- 在离线测试里由 loadfile 加载，此时 ... 为 nil。
+-- 因此这里同时兼容两种情况，并在末尾 return 模块表供测试取用。
+local _, ns = ...
+ns = ns or {}
+
+ns.ChatHook = ns.ChatHook or {}
+
+local ChatHook = ns.ChatHook
+
+-- 需要注册过滤器的聊天事件
+local FILTER_EVENTS = {
+    "CHAT_MSG_SAY",
+    "CHAT_MSG_YELL",
+    "CHAT_MSG_WHISPER",
+    "CHAT_MSG_BN_WHISPER",
+    "CHAT_MSG_CHANNEL",
+    "CHAT_MSG_GUILD",
+    "CHAT_MSG_PARTY",
+    "CHAT_MSG_RAID",
+    "CHAT_MSG_INSTANCE_CHAT",
+    "CHAT_MSG_OFFICER",
+    "CHAT_MSG_COMMUNITIES_CHANNEL",
+}
+
+local registered = false
+local seenKeys = {}
+local seenOrder = {}
+local SEEN_LIMIT = 200
+
+-- 当前时间戳。抽成函数便于测试替换。
+function ChatHook.Now()
+    return GetTime()
+end
+
+-- 去重键：同一 lineID 代表同一条消息实例
+function ChatHook.DedupeKey(event, sender, text, lineID, now)
+    if lineID and lineID ~= 0 then
+        return string.format("%s:%s", event, tostring(lineID))
+    end
+    return string.format("%s:%s:%s:%s", event or "", sender or "", text or "", tostring(math.floor(now or 0)))
+end
+
+local function markSeen(key)
+    if seenKeys[key] then
+        return false
+    end
+    seenKeys[key] = true
+    seenOrder[#seenOrder + 1] = key
+    while #seenOrder > SEEN_LIMIT do
+        local oldest = table.remove(seenOrder, 1)
+        seenKeys[oldest] = nil
+    end
+    return true
+end
+
+-- 读取与规范化玩家名。载荷里是带 realm 的完整名。
+local function normalizeSender(rawName)
+    if type(rawName) ~= "string" or rawName == "" then
+        return nil, nil
+    end
+    local shortName = rawName
+    if Ambiguate then
+        shortName = Ambiguate(rawName, "none")
+    else
+        local dash = string.find(shortName, "-", 1, true)
+        if dash then
+            shortName = string.sub(shortName, 1, dash - 1)
+        end
+    end
+    return string.lower(rawName), shortName
+end
+
+-- 判断发送者是否属于豁免对象。
+-- 注意：UnitInRaid 的返回值在部分状态下是机密值，直接参与布尔判断会报错，
+-- 因此先判断 canaccessvalue。好友判定用 pcall 兜住「社交系统未加载」的情况。
+local function senderExemptions(shortName, guid)
+    local info = { isFriend = false, isGuildMember = false, isPartyMember = false, isRaidMember = false }
+    if not shortName then
+        return info
+    end
+    if C_FriendList and C_FriendList.IsFriend and guid then
+        local ok, result = pcall(C_FriendList.IsFriend, guid)
+        info.isFriend = (ok and result) and true or false
+    end
+    if C_GuildInfo and C_GuildInfo.MemberExistsByName then
+        local ok, result = pcall(C_GuildInfo.MemberExistsByName, shortName)
+        info.isGuildMember = (ok and result) and true or false
+    end
+    if UnitInParty then
+        local ok, result = pcall(UnitInParty, shortName)
+        info.isPartyMember = (ok and result) and true or false
+    end
+    if UnitInRaid then
+        local ok, result = pcall(UnitInRaid, shortName)
+        if ok and result ~= nil and canaccessvalue(result) then
+            info.isRaidMember = result and true or false
+        end
+    end
+    return info
+end
+
+-- 频道上下文：由 zoneChannelID 与 GetChannelInfoFromIdentifier 判定
+local function channelContext(zoneChannelID, channelBaseName)
+    local context = { isGeneralChannel = false, isCustomChannel = false }
+    if type(zoneChannelID) == "number" and zoneChannelID > 0 and C_ChatInfo then
+        local generalID = C_ChatInfo.GetGeneralChannelID()
+        if generalID and zoneChannelID == generalID then
+            context.isGeneralChannel = true
+            return context
+        end
+    end
+    if type(channelBaseName) == "string" and channelBaseName ~= "" and C_ChatInfo then
+        local info = C_ChatInfo.GetChannelInfoFromIdentifier(channelBaseName)
+        if info and info.channelType == Enum.PermanentChatChannelType.Custom then
+            context.isCustomChannel = true
+        end
+    end
+    return context
+end
+
+local function makeDecision(kind, senderKey, displayName, text, reason, reasonKey, score)
+    return {
+        blocked = true,
+        reason = reason,
+        reasonKey = reasonKey,
+        senderKey = senderKey,   -- 小写完整名，评分记录与设置面板用它索引
+        sender = displayName,    -- 去掉 realm 后缀的显示名
+        text = text,
+        kind = kind,
+        score = score,
+    }
+end
+
+-- 关键词与评分两关。黑名单在调用方先判，因为它不受频道开关与豁免规则影响。
+local function buildDecision(db, settings, kind, senderKey, displayName, text, now)
+    local keywordHits = nil
+    if settings.keywordEnabled then
+        keywordHits = ns.KeywordFilter.New(db.keywords):MatchAll(text)
+    end
+    local keywordHit = keywordHits ~= nil and #keywordHits > 0
+
+    local result = nil
+    if settings.scoreEnabled then
+        local engine = ns.ScoreEngine.New()
+        ns.ScoreEngine.SetConfig(engine, {
+            threshold = settings.threshold,
+            halfLifeMinutes = settings.halfLifeMinutes,
+            keywordCountsAsScore = settings.keywordCountsAsScore,
+        })
+        local entry = db.scores[senderKey]
+        if type(entry) ~= "table" then
+            entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
+        end
+        -- 关键词命中本身也是一类评分信号，因此两条链路都要算分：
+        -- 即使消息已经被关键词拦下，分值仍然累积（受「关键词命中计入评分」控制）。
+        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, keywordHit = keywordHit }, now)
+        db.scores[senderKey] = entry
+    end
+
+    local score = result and result.score or 0
+
+    -- 两条都触发时，关键词原因对用户更可解释，优先显示
+    if keywordHit then
+        return makeDecision(kind, senderKey, displayName, text,
+            string.format(ns.Locale.REASON_KEYWORD_FMT, keywordHits[1]), "keyword", score)
+    end
+
+    if result and result.blocked then
+        return makeDecision(kind, senderKey, displayName, text,
+            string.format(ns.Locale.REASON_SCORE_FMT, result.score, settings.threshold), "score", score)
+    end
+
+    return nil
+end
+
+-- 判定回调可以有多个监听者（过滤信息 tab、评分持久化都要收到），
+-- 因此这里用数组保存，而不是单个变量——否则后注册的会覆盖先注册的。
+local decisionCallbacks = {}
+
+function ChatHook.OnDecision(callback)
+    decisionCallbacks[#decisionCallbacks + 1] = callback
+end
+
+function ChatHook.NotifyDecisions(decision)
+    for i = 1, #decisionCallbacks do
+        local ok, err = pcall(decisionCallbacks[i], decision)
+        if not ok then
+            print(string.format(ns.Locale.PLUGIN_ERROR, tostring(err)))
+        end
+    end
+end
+
+function ChatHook.IsEnabled()
+    return registered
+end
+
+local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12)
+    local db = ns.Storage.GetDB()
+    if type(db) ~= "table" then
+        return
+    end
+    ns.Storage.EnsureDefaults(db)
+    local settings = db.settings
+    if not settings.enabled then
+        return
+    end
+
+    -- 机密值保护：聊天锁定期间消息内容不可读，直接放行
+    if not canaccessvalue(arg1) or not canaccessvalue(arg2) then
+        return
+    end
+
+    local text = arg1
+    local senderKey, displayName = normalizeSender(arg2)
+    if not senderKey then
+        return
+    end
+
+    local now = ChatHook.Now()
+    local key = ChatHook.DedupeKey(event, senderKey, text, arg11, now)
+    if not markSeen(key) then
+        return
+    end
+
+    local kind = ns.Policy.Classify(event, channelContext(arg7, arg9))
+
+    -- 黑名单优先于一切：设计 §3.2 第 7 步要求它先于豁免判定，
+    -- 否则被豁免的玩家（好友 / 队伍成员 / 已关闭的频道）会逃过黑名单。
+    if ns.Blacklist.New(db.blacklist):Contains(senderKey) then
+        ChatHook.NotifyDecisions(makeDecision(kind, senderKey, displayName, text,
+            ns.Locale.REASON_BLACKLIST, "blacklist", 0))
+        return true
+    end
+
+    local senderInfo = senderExemptions(displayName, arg12)
+    if not ns.Policy.ShouldInspect(kind, settings, senderInfo) then
+        return
+    end
+
+    local decision = buildDecision(db, settings, kind, senderKey, displayName, text, now)
+    if decision then
+        ChatHook.NotifyDecisions(decision)
+        return true
+    end
+end
+
+function ChatHook.Enable()
+    if registered then
+        return
+    end
+    for _, event in ipairs(FILTER_EVENTS) do
+        ChatFrameUtil.AddMessageEventFilter(event, onChatEvent)
+    end
+    registered = true
+end
+
+function ChatHook.Disable()
+    if not registered then
+        return
+    end
+    for _, event in ipairs(FILTER_EVENTS) do
+        ChatFrameUtil.RemoveMessageEventFilter(event, onChatEvent)
+    end
+    registered = false
+end
+
+return ChatHook

@@ -11,4 +11,6 @@ Core\KeywordFilter.lua
 Core\ScoreEngine.lua
 Core\Policy.lua
 Core\Blacklist.lua
+API\Locale.lua
+API\ChatHook.lua
 ChatWarden.lua
