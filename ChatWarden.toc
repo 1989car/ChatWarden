@@ -13,4 +13,8 @@ Core\Policy.lua
 Core\Blacklist.lua
 API\Locale.lua
 API\ChatHook.lua
+API\ScoreStore.lua
+API\FilteredTab.lua
+API\ContextMenu.lua
+API\SettingsPanel.lua
 ChatWarden.lua
