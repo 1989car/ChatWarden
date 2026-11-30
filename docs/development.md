@@ -33,6 +33,8 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 
 ## 游戏内验证
 
+逐项操作与判定标准见 [游戏内手工验证清单](verification-checklist.md)；下面只是最短的冒烟路径。
+
 1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
 3. 用 `/cw status` 确认设置与评分概览，`/cw tab` 确认过滤窗口能显示。

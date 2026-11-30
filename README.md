@@ -31,3 +31,4 @@
 - [评分算法](docs/scoring.md)
 - [设置项说明](docs/settings.md)
 - [开发与测试](docs/development.md)
+- [游戏内手工验证清单](docs/verification-checklist.md)
