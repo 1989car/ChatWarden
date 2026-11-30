@@ -18,14 +18,53 @@ local function testDefaultsAreFilled()
     H.assertEqual(db.version, Storage.CURRENT_VERSION, "版本号应写入")
 end
 
-local function testBuiltinKeywordsArePresent()
+local function testBuiltinKeywordsCarryAction()
     local db = {}
     Storage.EnsureDefaults(db)
 
     H.assertEqual(#Storage.BUILTIN_KEYWORDS, 14, "内置词表 14 条")
     H.assertNotNil(db.keywords["代练"], "应包含内置词「代练」")
     H.assertEqual(db.keywords["代练"].type, "包含", "默认匹配方式为包含")
+    H.assertEqual(db.keywords["代练"].action, "block", "广告词默认拦截")
     H.assertEqual(db.keywords["代练"].builtin, true, "内置词应标记 builtin")
+    H.assertEqual(db.keywords["招募"].action, "score", "泛商业词默认计分")
+    H.assertEqual(db.keywords["招募"].weight, 2, "计分词权重为 2")
+end
+
+local function testLegacySaveWithoutVersionIsMigrated()
+    -- 老存档没有 version 字段，不能被当成 v2 而跳过迁移
+    local db = { keywords = { ["代练"] = { type = "包含", builtin = true } } }
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(db.version, 2, "迁移后版本号应为 2")
+    H.assertEqual(db.keywords["代练"].action, "block", "内置广告词应迁为拦截")
+end
+
+local function testMigrationPreservesUserEdits()
+    local db = { keywords = {
+        ["招募"] = { type = "整词", builtin = true },
+        ["我的词"] = { type = "整词", builtin = false },
+    } }
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(db.keywords["招募"].action, "score", "内置泛商业词迁为计分")
+    H.assertEqual(db.keywords["招募"].type, "整词", "用户改过的匹配模式不应被覆盖")
+    H.assertEqual(db.keywords["我的词"].action, "block", "用户自建词默认拦截")
+    H.assertEqual(db.keywords["我的词"].type, "整词", "用户自建词的匹配模式不变")
+end
+
+local function testMigrationDoesNotResurrectRemovedBuiltin()
+    local db = { keywords = {}, removedBuiltin = { ["代练"] = true } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNil(db.keywords["代练"], "用户删过的内置词不应被加回")
+end
+
+local function testWhitelistIsInitialized()
+    local db = {}
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(type(db.whitelist), "table", "白名单应初始化为空表")
 end
 
 local function testRemovedBuiltinStaysRemoved()
@@ -91,7 +130,11 @@ local function testEnsureDefaultsKeepsExistingSave()
 end
 
 testDefaultsAreFilled()
-testBuiltinKeywordsArePresent()
+testBuiltinKeywordsCarryAction()
+testLegacySaveWithoutVersionIsMigrated()
+testMigrationPreservesUserEdits()
+testMigrationDoesNotResurrectRemovedBuiltin()
+testWhitelistIsInitialized()
 testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()

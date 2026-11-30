@@ -3,13 +3,33 @@ local M = {}
 
 local Storage = M
 
-Storage.CURRENT_VERSION = 1
+Storage.CURRENT_VERSION = 2
 
--- 只读：消费方不得修改本数组，否则会污染模块状态
+-- 内置词按确定性分两类：
+-- block 只收「几乎只出现在广告里」的词；score 是交易/组队频道的日常词，
+-- 命中后按 weight 计入评分，由阈值与衰减决定是否屏蔽。
+-- 只读：消费方不得修改本数组，否则会污染模块状态。
 Storage.BUILTIN_KEYWORDS = {
-    "代练", "代打", "带本", "带刷", "工作室", "脚本", "外挂",
-    "秒团", "拉人", "招募", "收徒", "出售", "代售", "私聊我",
+    { word = "代练", action = "block" },
+    { word = "代打", action = "block" },
+    { word = "工作室", action = "block" },
+    { word = "外挂", action = "block" },
+    { word = "脚本", action = "block" },
+    { word = "代售", action = "block" },
+    { word = "秒团", action = "block" },
+    { word = "招募", action = "score", weight = 2 },
+    { word = "收徒", action = "score", weight = 2 },
+    { word = "拉人", action = "score", weight = 2 },
+    { word = "出售", action = "score", weight = 2 },
+    { word = "带本", action = "score", weight = 2 },
+    { word = "带刷", action = "score", weight = 2 },
+    { word = "私聊我", action = "score", weight = 2 },
 }
+
+local BUILTIN_BY_NAME = {}
+for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
+    BUILTIN_BY_NAME[record.word] = record
+end
 
 local DEFAULT_CHANNEL_FLAGS = {
     general = true,      -- 综合频道
@@ -49,6 +69,31 @@ function Storage.CopyDefaults()
     return copy
 end
 
+-- 把 v1 存档的关键词补上动作字段。只写 action / weight，绝不覆盖 type：
+-- 用户可能把内置词改成了「整词」，那是他的选择。
+-- 返回被迁移的条目数，便于测试与后续诊断。
+function Storage.Migrate(db, fromVersion)
+    if type(db) ~= "table" or (tonumber(fromVersion) or 1) >= Storage.CURRENT_VERSION then
+        return 0
+    end
+    local migrated = 0
+    for name, entry in pairs(db.keywords or {}) do
+        if type(entry) == "table" and entry.action == nil then
+            local builtin = entry.builtin and BUILTIN_BY_NAME[name]
+            if builtin then
+                entry.action = builtin.action
+                if builtin.weight then
+                    entry.weight = builtin.weight
+                end
+            else
+                entry.action = "block"
+            end
+            migrated = migrated + 1
+        end
+    end
+    return migrated
+end
+
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
         -- 入参不是表时，优先复用已有的全局存档——直接新建会覆盖用户数据。
@@ -62,7 +107,9 @@ function Storage.EnsureDefaults(db)
         end
     end
 
-    db.version = db.version or Storage.CURRENT_VERSION
+    -- 版本号必须在迁移之后再写：老存档没有 version 字段，
+    -- 若在此处直接赋成当前版本，下面的 Migrate 会以为已经迁过而整体跳过。
+    local oldVersion = tonumber(db.version) or 1
 
     if type(db.settings) ~= "table" then
         db.settings = {}
@@ -95,15 +142,26 @@ function Storage.EnsureDefaults(db)
     if type(db.scores) ~= "table" then
         db.scores = {}
     end
+    if type(db.whitelist) ~= "table" then
+        db.whitelist = {}
+    end
     if type(db.filteredLog) ~= "table" then
         db.filteredLog = {}
     end
 
-    for _, word in ipairs(Storage.BUILTIN_KEYWORDS) do
-        if db.keywords[word] == nil and not db.removedBuiltin[word] then
-            db.keywords[word] = { type = "包含", builtin = true }
+    for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
+        if db.keywords[record.word] == nil and not db.removedBuiltin[record.word] then
+            db.keywords[record.word] = {
+                type = "包含",
+                action = record.action,
+                weight = record.weight,
+                builtin = true,
+            }
         end
     end
+
+    Storage.Migrate(db, oldVersion)
+    db.version = Storage.CURRENT_VERSION
 
     return db
 end
