@@ -342,6 +342,37 @@ local function testNegativeElapsedDecaysToZero()
     H.assertEqual(ScoreEngine.DecayedScore(e, entry, 500), 0, "负 elapsed 应衰减到 0")
 end
 
+local function testSplitCharsHandlesUtf8()
+    H.assertEqual(#ScoreEngine.SplitChars("abc"), 3, "ASCII 每字节一个字符")
+    H.assertEqual(#ScoreEngine.SplitChars("求带本"), 3, "汉字按字符计数")
+    H.assertEqual(#ScoreEngine.SplitChars("求a带b"), 4, "中英混排按字符计数")
+    H.assertEqual(#ScoreEngine.SplitChars(""), 0, "空串返回空表")
+    H.assertEqual(#ScoreEngine.SplitChars(nil), 0, "非字符串返回空表")
+end
+
+local function testSimilarityOfIdenticalText()
+    local a = ScoreEngine.SplitChars("收金币出点卡")
+    H.assertNear(ScoreEngine.Similarity(a, a), 1, 0.0001, "完全相同应为 1")
+end
+
+local function testSimilarityOfOneCharDifference()
+    local a = ScoreEngine.SplitChars("收金币出点卡")
+    local b = ScoreEngine.SplitChars("收金币出点卡！")
+    -- 编辑距离 1，较长长度 7 → 6/7 ≈ 0.857
+    H.assertNear(ScoreEngine.Similarity(a, b), 6 / 7, 0.0001, "差一个字符应按字符计距离")
+end
+
+local function testSimilarityRejectsLargeLengthGap()
+    local a = ScoreEngine.SplitChars("收金币")
+    local b = ScoreEngine.SplitChars("收金币出点卡包邮")
+    H.assertEqual(ScoreEngine.Similarity(a, b), 0, "长度差超过 25% 应直接判 0")
+end
+
+local function testSimilarityOfEmptyStrings()
+    H.assertNear(ScoreEngine.Similarity({}, {}), 1, 0.0001, "两个空串视为相同")
+    H.assertEqual(ScoreEngine.Similarity(ScoreEngine.SplitChars("收金币"), {}), 0, "一边为空判 0")
+end
+
 testNormalizeRemovesAllWhitespace()
 testLongDigitRunDetected()
 testNegativeElapsedDecaysToZero()
@@ -368,3 +399,8 @@ testRepeatWindowExpires()
 testFloodWindowExpires()
 testRecoveryWhenScoreFallsBelowThreshold()
 testRecentTextWindowIsCapped()
+testSplitCharsHandlesUtf8()
+testSimilarityOfIdenticalText()
+testSimilarityOfOneCharDifference()
+testSimilarityRejectsLargeLengthGap()
+testSimilarityOfEmptyStrings()

@@ -90,17 +90,69 @@ local function detectLink(text)
     return false
 end
 
+-- UTF-8 首字节判长：>= 0xF0 四字节、>= 0xE0 三字节、>= 0xC0 两字节、其余一字节。
+local function utf8CharLen(byte)
+    if byte >= 0xF0 then return 4 end
+    if byte >= 0xE0 then return 3 end
+    if byte >= 0xC0 then return 2 end
+    return 1
+end
+
+-- 按 UTF-8 切分字符：逐段取字符，非法字节各自成一个元素。
+function ScoreEngine.SplitChars(text)
+    local out = {}
+    if type(text) ~= "string" then return out end
+    local i = 1
+    local len = #text
+    while i <= len do
+        local charLen = utf8CharLen(string.byte(text, i))
+        out[#out + 1] = string.sub(text, i, i + charLen - 1)
+        i = i + charLen
+    end
+    return out
+end
+
+-- 字符级 Levenshtein 归一化相似度：1 - 编辑距离 / 较长长度。
+-- 长度差超过 25% 直接判 0；编辑距离用两行滚动数组计算，空间 O(min)。
+function ScoreEngine.Similarity(a, b)
+    local lenA = #a
+    local lenB = #b
+    local maxLen = lenA > lenB and lenA or lenB
+    if maxLen == 0 then return 1 end
+    if math.abs(lenA - lenB) / maxLen > 0.25 then return 0 end
+    -- 令 b 是较短的一侧，滚动数组按 b 的长度开
+    if lenB > lenA then
+        a, b = b, a
+        lenA, lenB = lenB, lenA
+    end
+    local prev, cur = {}, {}
+    for j = 0, lenB do prev[j] = j end
+    for i = 1, lenA do
+        cur[0] = i
+        for j = 1, lenB do
+            local cost = 0
+            if a[i] ~= b[j] then cost = 1 end
+            local best = prev[j] + 1          -- 删除
+            local inserted = cur[j - 1] + 1   -- 插入
+            if inserted < best then best = inserted end
+            local replaced = prev[j - 1] + cost -- 替换
+            if replaced < best then best = replaced end
+            cur[j] = best
+        end
+        prev, cur = cur, prev
+    end
+    return 1 - prev[lenB] / maxLen
+end
+
 -- 统计 UTF-8 字符数（汉字按 3 字节计 1 个字符）
 local function countChars(text)
+    if type(text) ~= "string" then return 0 end
     local count = 0
     local i = 1
     local len = #text
     while i <= len do
-        local b = string.byte(text, i)
-        local charLen = 1
-        if b >= 0xF0 then charLen = 4 elseif b >= 0xE0 then charLen = 3 elseif b >= 0xC0 then charLen = 2 end
         count = count + 1
-        i = i + charLen
+        i = i + utf8CharLen(string.byte(text, i))
     end
     return count
 end
@@ -111,9 +163,7 @@ local function detectGarbage(text)
     local i = 1
     local len = #text
     while i <= len do
-        local b = string.byte(text, i)
-        local charLen = 1
-        if b >= 0xF0 then charLen = 4 elseif b >= 0xE0 then charLen = 3 elseif b >= 0xC0 then charLen = 2 end
+        local charLen = utf8CharLen(string.byte(text, i))
         local char = string.sub(text, i, i + charLen - 1)
         if char == runChar then
             runLen = runLen + 1
