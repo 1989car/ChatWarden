@@ -93,6 +93,7 @@ L.SIGNAL_NAMES = {
     link = "链接",
     garbage = "无意义字符",
     keyword = "关键词命中",
+    variantContent = "变体内容",
 }
 
 -- 斜杠命令

@@ -12,6 +12,7 @@ ScoreEngine.SIGNAL_KINDS = {
     link = true,
     garbage = true,
     keyword = true,
+    variantContent = true,
 }
 
 local MAX_SCORE = 100
@@ -20,6 +21,10 @@ local REPEAT_WINDOW = 600          -- 10 分钟
 local FLOOD_WINDOW = 10            -- 10 秒
 local FLOOD_LIMIT = 5              -- 窗口内超过 5 条开始计分
 local REPEAT_TEXT_LIMIT = 10       -- 每个玩家最多记住 10 条最近文本
+local VARIANT_THRESHOLD = 0.8      -- 变体相似度阈值（字符级）
+local VARIANT_MIN_LENGTH = 6       -- 参与变体比较的最短字符数
+local VARIANT_MAX_LENGTH = 48      -- 参与变体比较的最长字符数
+local VARIANT_COMPARE_LIMIT = 3    -- 每次最多比较该玩家最近的几条文本
 
 local function copyConfig(config)
     local out = { threshold = 10, halfLifeMinutes = 10 }
@@ -194,6 +199,59 @@ local function detectGarbage(text)
     return false
 end
 
+-- 变体检测：在该玩家最近的文本里找出与本条消息字符级最相似的一条。
+-- 命中意味着「同一条话的不同写法」，只加评分、不硬拦。
+-- 候选范围：该玩家最近 VARIANT_COMPARE_LIMIT 条文本，且仍在 10 分钟重复窗口内。
+-- 两侧文本都先归一化（删空白、转小写），因此空白与大小写差异不算「不同字」。
+local function findVariant(entry, normalized, now)
+    local chars = ScoreEngine.SplitChars(normalized)
+    local charCount = #chars
+    if charCount < VARIANT_MIN_LENGTH or charCount > VARIANT_MAX_LENGTH then
+        return nil
+    end
+
+    -- 一次遍历挑出 last 最大的几条候选，按 last 从大到小排列（不排序整个列表）
+    local top = {}
+    for key, candidate in pairs(entry.recentTexts) do
+        if key ~= normalized and type(candidate) == "table" and candidate.last
+            and (now - candidate.last) <= REPEAT_WINDOW then
+            local position = #top + 1
+            for i = 1, #top do
+                if candidate.last > top[i].last then
+                    position = i
+                    break
+                end
+            end
+            if position <= VARIANT_COMPARE_LIMIT then
+                table.insert(top, position, { text = key, last = candidate.last, info = candidate })
+                if #top > VARIANT_COMPARE_LIMIT then
+                    table.remove(top)
+                end
+            end
+        end
+    end
+
+    local bestInfo = nil
+    local bestScore = 0
+    for i = 1, #top do
+        local candidateChars = ScoreEngine.SplitChars(top[i].text)
+        local candidateCount = #candidateChars
+        if candidateCount >= VARIANT_MIN_LENGTH and candidateCount <= VARIANT_MAX_LENGTH then
+            -- Similarity 内部已按「字符数差超过 25%」预筛为 0，这里不必再筛一次
+            local score = ScoreEngine.Similarity(chars, candidateChars)
+            if score > bestScore then
+                bestScore = score
+                bestInfo = top[i].info
+            end
+        end
+    end
+
+    if bestScore >= VARIANT_THRESHOLD then
+        return bestInfo, bestScore
+    end
+    return nil, bestScore
+end
+
 function ScoreEngine.DecayedScore(engine, entry, now)
     if type(entry) ~= "table" then
         return 0
@@ -268,7 +326,18 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         info.count = count
         info.last = now
     else
-        entry.recentTexts[normalized] = { count = 1, last = now }
+        -- 新文本：先看它是不是已有文本的「变体」（同一条话的不同写法）。
+        -- 命中就并入被匹配文本的计数，不再单独插一条——否则每个变体都从第 2 次算起，
+        -- 递减加分永远停在 +2。变体只加评分，不改变拦截原因的优先级。
+        local variantInfo = findVariant(entry, normalized, now)
+        if variantInfo then
+            local count = variantInfo.count + 1
+            addSignal("variantContent", diminishingPoints(count))
+            variantInfo.count = count
+            variantInfo.last = now
+        else
+            entry.recentTexts[normalized] = { count = 1, last = now }
+        end
     end
 
     -- 刷屏速率：窗口内消息数超出上限后开始计分。

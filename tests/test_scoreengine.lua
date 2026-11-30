@@ -373,6 +373,81 @@ local function testSimilarityOfEmptyStrings()
     H.assertEqual(ScoreEngine.Similarity(ScoreEngine.SplitChars("收金币"), {}), 0, "一边为空判 0")
 end
 
+local function variantEngine()
+    local e = newEngine()
+    ScoreEngine.SetConfig(e, { threshold = 100, halfLifeMinutes = 10 })
+    return e
+end
+
+local function signalsOf(result)
+    local map = {}
+    for _, signal in ipairs(result.signals) do
+        map[signal.kind] = signal.points
+    end
+    return map
+end
+
+local function testVariantOfPreviousMessageScores()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1010)
+    H.assertNear(signalsOf(result).variantContent or 0, 2, 0.0001,
+        "与上一条高度相似的变体应加 2 分")
+end
+
+local function testVariantIgnoresDistantText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 再发三条不相关消息，把原文挤出最近 3 条
+    ScoreEngine.Evaluate(e, entry, { text = "今天天气不错", keywordPoints = 0 }, 1001)
+    ScoreEngine.Evaluate(e, entry, { text = "副本缺个治疗", keywordPoints = 0 }, 1002)
+    ScoreEngine.Evaluate(e, entry, { text = "拍卖行在哪", keywordPoints = 0 }, 1003)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1004)
+    H.assertNil(signalsOf(result).variantContent, "超出最近 3 条的原文不应再参与比较")
+end
+
+local function testVariantIgnoresShortText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "666", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "777", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "短文本不参与变体检测")
+end
+
+local function testVariantIgnoresDifferenceText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "低价出装备", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "相似度不足 80% 不应加变体分")
+end
+
+local function testVariantDiminishes()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 三个变体都与锚点「收金币出点卡」只差一个字符（5/6 ≈ 0.833）
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local second = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卷", keywordPoints = 0 }, 1010)
+    local third = ScoreEngine.Evaluate(e, entry, { text = "收金币出点币", keywordPoints = 0 }, 1020)
+    H.assertNear(signalsOf(second).variantContent or 0, 2, 0.0001, "第 2 次变体加 2 分")
+    H.assertNear(signalsOf(third).variantContent or 0, 1, 0.0001, "第 3 次变体加 1 分")
+end
+
+local function testVariantAnchorsOnFirstText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1010)
+    local keys = {}
+    for key in pairs(entry.recentTexts) do
+        keys[#keys + 1] = key
+    end
+    H.assertEqual(#keys, 1, "变体命中不应新增文本条目")
+    H.assertEqual(keys[1], "收金币出点卡", "变体族应锚定在首次出现的那条文本上")
+end
+
 testNormalizeRemovesAllWhitespace()
 testLongDigitRunDetected()
 testNegativeElapsedDecaysToZero()
@@ -404,3 +479,9 @@ testSimilarityOfIdenticalText()
 testSimilarityOfOneCharDifference()
 testSimilarityRejectsLargeLengthGap()
 testSimilarityOfEmptyStrings()
+testVariantOfPreviousMessageScores()
+testVariantIgnoresDistantText()
+testVariantIgnoresShortText()
+testVariantIgnoresDifferenceText()
+testVariantDiminishes()
+testVariantAnchorsOnFirstText()
