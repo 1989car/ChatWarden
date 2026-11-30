@@ -16,7 +16,7 @@ tests/              离线断言
 
 | 文件 | 职责 |
 | --- | --- |
-| `Core/Storage.lua` | 存档结构、默认值、读盘补全、v1→v2 迁移、旧版数组关键词归一化与版本号 |
+| `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 3`） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
 | `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
@@ -49,7 +49,7 @@ tests/              离线断言
    │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
    ├─ Policy.ShouldInspect → 不管辖则放行
    ├─ 短窗口重复（15 秒内同文本）→ 命中则拦截，原因「重复消息」（仍继续算分）
-   ├─ 关键词：block 词 → 拦截；score 词 → 只计分
+   ├─ 关键词：命中即拦（整词 / 包含两种匹配），不再折算分值
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │
          ├─ ChatHook.NotifyDecisions(decision)
@@ -61,7 +61,7 @@ tests/              离线断言
 
 黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
 
-关键词命中**不短路评分**：即使 `block` 词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除或降级某个词后，该玩家的历史分值仍然有效。短窗口重复同理：命中后只把拦截原因提到最高优先级，评分照常累加。
+关键词命中**不短路评分**：即使关键词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除某个词后，该玩家的历史分值仍然有效。短窗口重复同理：命中后只把拦截原因提到最高优先级，评分照常累加。
 
 变体内容信号同样只影响评分，不改变拦截原因的优先级：`Core/ScoreEngine.lua` 在计算「重复内容」时顺带比较该玩家最近 3 条文本，命中相似度阈值就加一条 `variantContent` 信号——它不产生任何拦截原因，最终是否拦截仍由累计分值与阈值决定。
 
@@ -82,7 +82,7 @@ tests/              离线断言
 | 目标 | 改动点 |
 | --- | --- |
 | 新增评分信号 | `Core/ScoreEngine.lua` 的 `Evaluate` 里 `addSignal`，同时把信号名加进 `SIGNAL_KINDS` 与 `API/Locale.lua` 的 `SIGNAL_NAMES`，并补 `tests/test_scoreengine.lua` 断言 |
-| 新增关键词动作 | `API/ChatHook.lua` 的 `EvaluateKeywords` 分桶逻辑、`API/SettingsPanel.lua` 的行内切换、`API/Locale.lua` 的 `ACTION_*` 文案，并补 `tests/test_chathook.lua` 断言 |
+| 新增关键词匹配类型 | `Core/KeywordFilter.lua` 的匹配判定（`isWholeWord`）、`Core/Storage.lua` 的词条默认 `type`、`API/ChatHook.lua` 的 `EvaluateKeywords`、`API/SettingsPanel.lua` 的词条渲染（右侧显示「匹配模式 · 拦截」）、`API/Locale.lua` 的 `ACTION_BLOCK`，并补 `tests/test_keywordfilter.lua` 断言 |
 | 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
 | 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
 | 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |
