@@ -42,9 +42,9 @@ tests/              离线断言
    ├─ 发送者规范化（Ambiguate + lower）
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行
    ├─ Policy.Classify → 频道类别
-   ├─ Policy.ShouldInspect → 不管辖则放行
    │
    ├─ Blacklist.Contains → 命中：拦截（不看频道开关与豁免）
+   ├─ Policy.ShouldInspect → 不管辖则放行
    ├─ KeywordFilter.MatchAll → 命中：拦截
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │

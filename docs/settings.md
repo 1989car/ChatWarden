@@ -13,7 +13,7 @@
 | 启用自动评分 | `scoreEnabled` | 开 | 是否对消息累加评分并按阈值拦截 | `API/ChatHook.lua` 的 `buildDecision` |
 | 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
 | 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分 | `Core/Policy.lua` 的 `ShouldInspect` |
-| 关键词命中计入评分 | `keywordCountsAsScore` | 开 | 关键词命中时是否给发送者加分 | `Core/ScoreEngine.lua` 的 `copyConfig`（当前接线未触发，见 [scoring.md](scoring.md) 的「已知差异」） |
+| 关键词命中计入评分 | `keywordCountsAsScore` | 开 | 关键词命中时是否给发送者加分（关闭后照常拦截，只是不计分） | `Core/ScoreEngine.lua` 的 `copyConfig`，`API/ChatHook.lua` 的 `buildDecision` |
 | 屏蔽阈值 | `threshold` | 10 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
 | 半衰期（分钟） | `halfLifeMinutes` | 10 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
 | 过滤记录条数上限 | `logLimit` | 200 | 过滤 tab 与存档 `filteredLog` 最多保留的条数，范围 50–500 | `API/FilteredTab.lua` 的 `Write` |
