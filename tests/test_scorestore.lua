@@ -11,11 +11,13 @@ local MINUTE = 60
 local db = nil
 
 -- 构造一个只含必要字段的存档，并加载一份新的 ScoreStore
-local function makeStore(scores, halfLifeMinutes)
+-- chatHook 可注入额外桩，用于验证定时器的接线
+local function makeStore(scores, halfLifeMinutes, chatHook)
     db = {
         settings = { halfLifeMinutes = halfLifeMinutes or HALF_LIFE, threshold = 10 },
         scores = scores or {},
         blacklist = {},
+        recentMessages = {},
     }
     local ns = {
         ScoreEngine = ScoreEngine,
@@ -23,7 +25,7 @@ local function makeStore(scores, halfLifeMinutes)
             GetDB = function() return db end,
             EnsureDefaults = function() end,
         },
-        ChatHook = { Now = function() return NOW end },
+        ChatHook = chatHook or { Now = function() return NOW end },
     }
     H.loadModuleWithNS("API/ScoreStore.lua", ns)
     -- API 层文件把模块挂在插件私有表上（ns.ScoreStore），不像 Core 层那样返回值
@@ -54,6 +56,41 @@ local function testPruneIgnoresInvalidInput()
     H.assertEqual(store.PruneExpired(nil, NOW, HALF_LIFE), 0, "入参不是表时返回 0")
     H.assertEqual(store.PruneExpired("坏数据", NOW, HALF_LIFE), 0, "入参是字符串时返回 0")
     H.assertEqual(store.PruneExpired({}, NOW, HALF_LIFE), 0, "缺少 scores 字段时返回 0")
+end
+
+-- ---------- 定时器接线 ----------
+
+local function testStartWiresRecentMessagePruning()
+    local pruned, captured = 0, nil
+    local store = makeStore({}, HALF_LIFE, {
+        Now = function() return NOW end,
+        OnDecision = function() end,
+        PruneRecentMessages = function(current)
+            pruned = pruned + 1
+            captured = current
+        end,
+    })
+
+    local tick = nil
+    local originalTicker = rawget(_G, "C_Timer")
+    _G.C_Timer = {
+        NewTicker = function(_, callback)
+            tick = callback
+            return { Cancel = function() end }
+        end,
+    }
+    local ok, err = pcall(store.Start)
+    _G.C_Timer = originalTicker
+    if not ok then
+        error(err)
+    end
+
+    H.assertNotNil(tick, "Start 应注册一个定时器")
+    H.assertEqual(pruned, 0, "注册时不应立即执行清理")
+    tick()
+    H.assertEqual(pruned, 1, "每次 tick 应调用一次短窗口清理")
+    H.assertEqual(captured, db, "应把当前存档传给清理函数")
+    store.Stop()
 end
 
 -- ---------- GetVisibleList ----------
@@ -118,3 +155,4 @@ testVisibleListSortsByDecayedScore()
 testVisibleListSortsTieByKey()
 testVisibleListSkipsTinyAndFallsBackToKey()
 testVisibleListUsesSettingsHalfLife()
+testStartWiresRecentMessagePruning()

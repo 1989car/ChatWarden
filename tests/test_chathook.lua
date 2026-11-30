@@ -11,6 +11,7 @@ ns.Locale = {
     REASON_KEYWORD_FMT = "关键词:%s",
     REASON_SCORE_FMT = "分值 %.1f ≥ %.0f",
     REASON_BLACKLIST = "黑名单",
+    REASON_DUPLICATE = "重复消息",
     PLUGIN_ERROR = "错误：%s",
 }
 
@@ -179,6 +180,7 @@ local function testDuplicateWithinWindowIsBlocked()
     local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1010)
     H.assertNotNil(second, "15 秒内的相同消息应被拦")
     H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
+    H.assertEqual(second.reason, "重复消息", "拦截原因文案应来自 Locale")
 end
 
 local function testDuplicateOutsideWindowPasses()
@@ -224,6 +226,38 @@ local function testPruneKeepsFreshEntries()
     H.assertNil(db.recentMessages["张三-甲"]["旧消息"], "窗口外的条目应删除")
 end
 
+local function testFutureTimestampIsNotDuplicate()
+    -- 时间戳在「未来」（系统时钟回拨）时必须视为陈旧，而不是当场判重复
+    local db = { recentMessages = { ["张三-甲"] = { ["明天"] = 2000 } } }
+    H.assertFalse(ChatHook.TrackDuplicate(db, "张三-甲", "明天", 1000),
+        "未来时间戳不应被判为重复")
+end
+
+local function testPruneRemovesFutureTimestamps()
+    local db = { recentMessages = { ["张三-甲"] = { ["明天"] = 2000 } } }
+    H.assertEqual(ChatHook.PruneRecentMessages(db, 1000), 1, "未来时间戳应视为过期并清理")
+end
+
+local function testDuplicateStillAccumulatesScore()
+    -- 规格 §3.3：被短窗口拦下的消息仍进评分，用户调低阈值后历史仍有效
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1010)
+    H.assertTrue(db.scores["张三-甲"].score > 0, "重复消息也应累积评分")
+end
+
+local function testDuplicateRefreshesTimestamp()
+    -- 0 秒、14 秒、28 秒：第 3 条距第 1 条已超窗口，但只要命中时刷新时间戳就仍应被拦
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1014)
+    local third = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1028)
+    H.assertNotNil(third, "命中后刷新时间戳，持续刷屏者每次都应被拦")
+    H.assertEqual(third.reasonKey, "duplicate", "第 3 条原因也应为重复消息")
+end
+
 testDedupeKeyPrefersLineID()
 testDedupeKeyIncludesChannel()
 testDedupeKeyDiffersByChannel()
@@ -244,3 +278,7 @@ testSpacedTextIsNotDuplicate()
 testDuplicateWorksWhenScoringDisabled()
 testPruneRemovesStalePlayers()
 testPruneKeepsFreshEntries()
+testFutureTimestampIsNotDuplicate()
+testPruneRemovesFutureTimestamps()
+testDuplicateStillAccumulatesScore()
+testDuplicateRefreshesTimestamp()

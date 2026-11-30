@@ -217,7 +217,9 @@ function ChatHook.TrackDuplicate(db, senderKey, text, now)
     end
 
     for key, stamp in pairs(texts) do
-        if now - stamp > DUPLICATE_WINDOW then
+        -- stamp 在 now 之后说明时间戳不可信（时钟回拨/改表），按陈旧处理；
+        -- 与 ScoreEngine.DecayedScore 对负 elapsed 的口径保持一致。
+        if stamp > now or now - stamp > DUPLICATE_WINDOW then
             texts[key] = nil
         end
     end
@@ -244,7 +246,7 @@ function ChatHook.PruneRecentMessages(db, now)
             removed = removed + 1
         else
             for key, stamp in pairs(texts) do
-                if now - stamp > DUPLICATE_WINDOW then
+                if stamp > now or now - stamp > DUPLICATE_WINDOW then
                     texts[key] = nil
                 end
             end

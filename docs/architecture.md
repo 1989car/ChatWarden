@@ -28,7 +28,7 @@ tests/              离线断言
 | `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |
 | `API/SettingsPanel.lua` | 设置分类、子分类与四个列表编辑器（关键词 / 自动评分 / 黑名单 / 白名单） |
 
-`Core/` 中不得出现 `CreateFrame`、`GetTime`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符，也不使用 `os.time`、`io`、`require`。
+`Core/` 中不得出现 `CreateFrame`、`GetTime`、`time(`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符，也不使用 `os.time`、`io`、`require`。
 
 ## 消息处理流程
 
@@ -37,6 +37,7 @@ tests/              离线断言
 ```text
 聊天事件 CHAT_MSG_*
    │
+   ├─ 存档字段缺失（settings / scores 非表）？ → 放行
    ├─ 总开关关闭？ ─────────────────────────→ 放行
    ├─ canaccessvalue 检查失败（聊天锁定）？ → 放行
    ├─ 发送者规范化（Ambiguate + lower）
@@ -47,7 +48,7 @@ tests/              离线断言
    │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
    │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
    ├─ Policy.ShouldInspect → 不管辖则放行
-   ├─ 短窗口重复（15 秒内同文本）→ 拦截，原因「重复消息」
+   ├─ 短窗口重复（15 秒内同文本）→ 命中则拦截，原因「重复消息」（仍继续算分）
    ├─ 关键词：block 词 → 拦截；score 词 → 只计分
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │
@@ -60,7 +61,7 @@ tests/              离线断言
 
 黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
 
-关键词命中**不短路评分**：即使 `block` 词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除或降级某个词后，该玩家的历史分值仍然有效。
+关键词命中**不短路评分**：即使 `block` 词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除或降级某个词后，该玩家的历史分值仍然有效。短窗口重复同理：命中后只把拦截原因提到最高优先级，评分照常累加。
 
 ## 模块装配
 
