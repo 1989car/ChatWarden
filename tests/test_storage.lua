@@ -10,8 +10,8 @@ local function testDefaultsAreFilled()
     H.assertEqual(db.settings.keywordEnabled, true, "关键词过滤默认启用")
     H.assertEqual(db.settings.scoreEnabled, true, "自动评分默认启用")
     H.assertEqual(db.settings.filteredTabEnabled, true, "过滤信息 tab 默认启用")
-    H.assertEqual(db.settings.threshold, 10, "屏蔽阈值默认 10")
-    H.assertEqual(db.settings.halfLifeMinutes, 10, "半衰期默认 10 分钟")
+    H.assertEqual(db.settings.threshold, 20, "屏蔽阈值默认 20")
+    H.assertEqual(db.settings.halfLifeMinutes, 30, "半衰期默认 30 分钟")
     H.assertEqual(db.settings.exemptFriends, true, "默认豁免好友与队友")
     H.assertEqual(db.settings.keywordCountsAsScore, true, "关键词命中默认计入评分")
     H.assertEqual(db.settings.logLimit, 200, "过滤记录上限默认 200")
@@ -99,7 +99,7 @@ local function testCopyDefaultsReturnsFreshTable()
     local a = Storage.CopyDefaults()
     local b = Storage.CopyDefaults()
     a.threshold = 99
-    H.assertEqual(b.threshold, 10, "CopyDefaults 每次应返回新表")
+    H.assertEqual(b.threshold, 20, "CopyDefaults 每次应返回新表")
 
     -- 嵌套表也必须独立，否则改一份会污染另一份
     a.channels.general = false

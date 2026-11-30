@@ -35,7 +35,7 @@ function ScoreStore.PruneExpired(current, now, halfLifeMinutes)
         return 0
     end
     local engine = ns.ScoreEngine.New()
-    ns.ScoreEngine.SetConfig(engine, { threshold = 0, halfLifeMinutes = halfLifeMinutes or 10 })
+    ns.ScoreEngine.SetConfig(engine, { threshold = 0, halfLifeMinutes = halfLifeMinutes or 30 })
     local pruned = 0
     for key, entry in pairs(current.scores) do
         local decayed = ns.ScoreEngine.DecayedScore(engine, entry, now)
@@ -56,7 +56,7 @@ function ScoreStore.GetVisibleList(current, now)
     if type(current) ~= "table" or type(current.scores) ~= "table" then
         return result
     end
-    local halfLife = (type(current.settings) == "table" and current.settings.halfLifeMinutes) or 10
+    local halfLife = (type(current.settings) == "table" and current.settings.halfLifeMinutes) or 30
     local engine = ns.ScoreEngine.New()
     ns.ScoreEngine.SetConfig(engine, { halfLifeMinutes = halfLife })
     for key, entry in pairs(current.scores) do

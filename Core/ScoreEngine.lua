@@ -27,7 +27,7 @@ local VARIANT_MAX_LENGTH = 48      -- 参与变体比较的最长字符数
 local VARIANT_COMPARE_LIMIT = 3    -- 每次最多比较该玩家最近的几条文本
 
 local function copyConfig(config)
-    local out = { threshold = 10, halfLifeMinutes = 10 }
+    local out = { threshold = 20, halfLifeMinutes = 30 }
     if type(config) == "table" then
         if type(config.threshold) == "number" then out.threshold = config.threshold end
         if type(config.halfLifeMinutes) == "number" then out.halfLifeMinutes = config.halfLifeMinutes end
@@ -270,7 +270,7 @@ function ScoreEngine.DecayedScore(engine, entry, now)
     if elapsed == 0 then
         return score
     end
-    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 10, 0.01) * 60
+    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 30, 0.01) * 60
     return score * (0.5 ^ (elapsed / halfLife))
 end
 

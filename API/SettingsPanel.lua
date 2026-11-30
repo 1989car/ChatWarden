@@ -269,9 +269,9 @@ function SettingsPanel.Register()
     registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
     registerToggle(category, "keywordCountsAsScore", L.TOGGLE_KEYWORD_COUNTS, L.TOGGLE_KEYWORD_COUNTS_TOOLTIP, true)
 
-    registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 10,
+    registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
-    registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP, 1, 60, 1, 10,
+    registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP, 1, 60, 1, 30,
         sliderValueFormatter(L.SLIDER_VALUE_HALF_LIFE))
     registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200,
         sliderValueFormatter(L.SLIDER_VALUE_LOG_LIMIT))
