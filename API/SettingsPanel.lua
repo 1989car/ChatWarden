@@ -273,6 +273,8 @@ function SettingsPanel.Register()
         createListCategory(category, "ChatWardenScoresFrame", L.CATEGORY_SCORES)
     SettingsPanel.blacklistCategory, SettingsPanel.blacklistFrame =
         createListCategory(category, "ChatWardenBlacklistFrame", L.CATEGORY_BLACKLIST)
+    SettingsPanel.whitelistCategory, SettingsPanel.whitelistFrame =
+        createListCategory(category, "ChatWardenWhitelistFrame", L.CATEGORY_WHITELIST)
 
     Settings.RegisterAddOnCategory(category)
 
@@ -324,10 +326,18 @@ local function rebuildKeywords(current)
     for i, name in ipairs(names) do
         local entry = current.keywords[name]
         if type(entry) == "table" then
-            local rightText = entry.builtin
-                and (tostring(entry.type) .. L.LIST_KEYWORD_BUILTIN_SUFFIX)
-                or tostring(entry.type)
-            placeRow(list, i, name, rightText, {
+            -- 右侧显示「匹配模式 · 动作」，内置词再追加标记
+            local actionText = L.ACTION_BLOCK
+            if entry.action == "score" then
+                actionText = string.format(L.ACTION_SCORE_FMT, entry.weight or 2)
+            end
+            local rightText = tostring(entry.type) .. " · " .. actionText
+            if entry.builtin then
+                rightText = rightText .. L.LIST_KEYWORD_BUILTIN_SUFFIX
+            end
+
+            -- 动作切换复用行内「黑名单」槽位，文案在下面按当前动作改写
+            local row = placeRow(list, i, name, rightText, {
                 remove = function()
                     local value = db()
                     if entry.builtin then
@@ -336,7 +346,23 @@ local function rebuildKeywords(current)
                     value.keywords[name] = nil
                     SettingsPanel.RebuildLists()
                 end,
+                blacklist = function()
+                    local value = db()
+                    local target = value.keywords[name]
+                    if type(target) ~= "table" then
+                        return
+                    end
+                    if target.action == "score" then
+                        target.action = "block"
+                        target.weight = nil
+                    else
+                        target.action = "score"
+                        target.weight = 2
+                    end
+                    SettingsPanel.RebuildLists()
+                end,
             })
+            row.blacklist:SetText(entry.action == "score" and L.BUTTON_SET_BLOCK or L.BUTTON_SET_SCORE)
         end
     end
     finishRows(list, #names, L.LIST_EMPTY_KEYWORDS)
@@ -390,7 +416,7 @@ local function rebuildScores(current)
         if #reasonNames > 0 then
             rightText = rightText .. "  " .. string.format(L.LIST_REASON_FORMAT, table.concat(reasonNames, "、"))
         end
-        placeRow(list, i, item.name, rightText, {
+        local row = placeRow(list, i, item.name, rightText, {
             remove = function()
                 local value = db()
                 value.scores[item.key] = nil
@@ -411,6 +437,9 @@ local function rebuildScores(current)
                 adjustScore(item.key, -1)
             end,
         })
+        -- 行对象按序号复用，关键词列表把该槽位文案改成了「设为拦截 / 设为加分」，
+        -- 这里必须复位，否则评分行会显示关键词的动作按钮。
+        row.blacklist:SetText(L.BUTTON_BLACKLIST)
     end
     finishRows(list, #entries, L.LIST_EMPTY_SCORES)
 end
@@ -452,6 +481,45 @@ local function rebuildBlacklist(current)
     finishRows(list, #entries, L.LIST_EMPTY_BLACKLIST)
 end
 
+-- 白名单只做精确匹配，列表里同时显示显示名与完整键，
+-- 让用户一眼看出「张三」和「张三-服务器」是两条不同的记录。
+local function rebuildWhitelist(current)
+    local list = SettingsPanel.whitelistList
+    if not list then
+        list = createScrollList(SettingsPanel.whitelistFrame, "ChatWardenWhitelistList")
+        list.addButton:SetText(L.BUTTON_ADD)
+        list.hint:SetText(L.INPUT_WHITELIST_HINT)
+
+        local function addPlayer()
+            local text = list.editBox:GetText()
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local value = db()
+            value.whitelist[string.lower(text)] = { name = text, addedAt = ns.ChatHook.Now() }
+            list.editBox:SetText("")
+            SettingsPanel.RebuildLists()
+        end
+        list.addButton:SetScript("OnClick", addPlayer)
+        list.editBox:SetScript("OnEnterPressed", function()
+            addPlayer()
+        end)
+        SettingsPanel.whitelistList = list
+    end
+
+    local entries = ns.Blacklist.New(current.whitelist or {}, { exactOnly = true }):List()
+    for i, entry in ipairs(entries) do
+        placeRow(list, i, entry.name, entry.key, {
+            remove = function()
+                local value = db()
+                value.whitelist[entry.key] = nil
+                SettingsPanel.RebuildLists()
+            end,
+        })
+    end
+    finishRows(list, #entries, L.LIST_EMPTY_WHITELIST)
+end
+
 function SettingsPanel.RebuildLists()
     if not SettingsPanel.keywordFrame then
         return
@@ -461,4 +529,5 @@ function SettingsPanel.RebuildLists()
     rebuildKeywords(current)
     rebuildScores(current)
     rebuildBlacklist(current)
+    rebuildWhitelist(current)
 end

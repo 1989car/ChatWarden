@@ -323,8 +323,8 @@ do
             "父分类应通过 RegisterAddOnCategory 归入插件分类")
 
         local subcategories = category:GetSubcategories()
-        check(type(subcategories) == "table" and #subcategories == 5,
-            "ChatWarden 下应恰好有五个直接子分类")
+        check(type(subcategories) == "table" and #subcategories == 6,
+            "ChatWarden 下应恰好有六个直接子分类")
         if type(subcategories) ~= "table" then
             return
         end
@@ -335,6 +335,7 @@ do
             { name = "关键词", layout = "Canvas" },
             { name = "自动评分", layout = "Canvas" },
             { name = "黑名单", layout = "Canvas" },
+            { name = "白名单", layout = "Canvas" },
         }
         for index, expectation in ipairs(expected) do
             local subcategory = subcategories[index]
@@ -358,7 +359,7 @@ do
             end
         end
 
-        manual("打开“设置 → 插件 → ChatWarden”，目视确认父分类展开/收起、五个子分类缩进与画布内容显示。")
+        manual("打开“设置 → 插件 → ChatWarden”，目视确认父分类展开/收起、六个子分类缩进与画布内容显示。")
     end)
 
     -- D. 创建独立临时窗验证 API；不传 sourceChatFrame，避免复制或移除主聊天框历史。
