@@ -158,12 +158,166 @@ local function testScoreCapsAtHundred()
     local entry = newEntry()
     entry.score = 99
     entry.updated = 1000
+    -- 必须始终传入同一个 entry（不是 Evaluate 的返回值），
+    -- 否则每次迭代都拿到一张新的空记录，重复信号永远不累积，测不到上限。
+    local result
     for i = 1, 20 do
-        entry = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + i)
+        result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1000 + i)
     end
-    H.assertTrue(entry.score <= 100, "分值不应超过 100")
+    H.assertEqual(entry.score, 100, "分值应被压在 100 上限")
+    H.assertTrue(result.score <= 100, "返回值也不应超过 100")
+
+    -- 继续发消息仍不应突破上限
+    ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789", keywordHit = false }, 1021)
+    H.assertEqual(entry.score, 100, "继续触发也不应突破 100 上限")
 end
 
+local function testSignalPointsMatchSpec()
+    -- 规格表里的名义分值必须精确成立，而不只是「大于 0」
+    local function pointsFor(kind, text, keywordHit)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = keywordHit }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == kind then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(pointsFor("contact", "加QQ 123456789", false), 5, "垃圾联系方式名义分值 5")
+    H.assertEqual(pointsFor("link", "详见 http://example.com", false), 3, "链接名义分值 3")
+    H.assertEqual(pointsFor("keyword", "代练", true), 1, "关键词命中名义分值 1")
+end
+
+local function testSignalsKeepNominalPointsWhenCapped()
+    local e = newEngine()
+    local entry = newEntry()
+    local result = ScoreEngine.Evaluate(e, entry,
+        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶", keywordHit = true }, 1000)
+    H.assertEqual(result.applied, 5, "单条实际计入的分值应为 5")
+    H.assertTrue(result.capped, "应标记为被封顶")
+    -- 名义分值保持与规格表一致，不被压缩成小数
+    local seen = {}
+    for _, signal in ipairs(result.signals) do
+        seen[signal.kind] = signal.points
+    end
+    H.assertEqual(seen.contact, 5, "联系方式的名义分值应为 5（不是被压缩后的小数）")
+    H.assertEqual(seen.link, 3, "链接的名义分值应为 3")
+end
+
+local function testRepeatWindowExpires()
+    local e = newEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
+    -- 超过 10 分钟（600 秒）后，同一文本不再算重复
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 601)
+    local repeatPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "repeatContent" then repeatPoints = signal.points end
+    end
+    H.assertEqual(repeatPoints, 0, "超过 10 分钟后不再算重复内容")
+end
+
+local function testFloodWindowExpires()
+    local e = newEngine()
+    local entry = newEntry()
+    -- 10 秒窗口内连发 6 条
+    for i = 1, 6 do
+        ScoreEngine.Evaluate(e, entry, { text = "消息" .. i, keywordHit = false }, 1000 + i)
+    end
+    -- 间隔超过 10 秒后，窗口内的记录应被清空，不再触发刷屏
+    local result = ScoreEngine.Evaluate(e, entry, { text = "消息7", keywordHit = false }, 1000 + 100)
+    local floodPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "floodRate" then floodPoints = signal.points end
+    end
+    H.assertEqual(floodPoints, 0, "超过 10 秒后刷屏窗口应失效")
+end
+
+local function testRecoveryWhenScoreFallsBelowThreshold()
+    local e = newEngine()
+    local entry = newEntry()
+    entry.score = 12
+    entry.updated = 1000
+    local blocked = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000)
+    H.assertTrue(blocked.blocked, "超过阈值时应被屏蔽")
+
+    -- 一个半衰期后，分值减半到 6，低于阈值 10，应自动恢复
+    local later = ScoreEngine.Evaluate(e, entry, { text = "普通消息", keywordHit = false }, 1000 + 600)
+    H.assertFalse(later.blocked, "分值衰减到阈值以下后应自动恢复")
+end
+
+local function testRecentTextWindowIsCapped()
+    local e = newEngine()
+    local entry = newEntry()
+    -- 发送 15 条不同文本，超过 10 条的记忆上限
+    for i = 1, 15 do
+        ScoreEngine.Evaluate(e, entry, { text = "文本" .. i, keywordHit = false }, 1000 + i)
+    end
+    local count = 0
+    for _ in pairs(entry.recentTexts) do
+        count = count + 1
+    end
+    H.assertTrue(count <= 10, "记住的最近文本不应超过 10 条")
+end
+
+local function testLongDigitRunDetected()
+    -- 只有长数字串、没有 qq/微信 等其它特征——用来单独验证「6 位及以上数字串」这条规则。
+    -- 注意末尾不能加 %f[%D] frontier：加了之后只匹配「恰好 6 位」，
+    -- 真实的 8~10 位 QQ 号反而匹配不到。
+    local function pointsFor(text)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == "contact" then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(pointsFor("87654321"), 5, "8 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("1234567890"), 5, "10 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("我的号码是87654321"), 5, "句中的 8 位数字串应判为联系方式")
+    H.assertEqual(pointsFor("13812345678"), 5, "11 位手机号应判为联系方式")
+    H.assertEqual(pointsFor("12345"), 0, "5 位数字不算长数字串")
+end
+
+local function testRepeatWithinWindowCounts()
+    -- 10 分钟以内仍算重复——用来钉住 REPEAT_WINDOW = 600 这个常量
+    local e = newEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "顶", keywordHit = false }, 1000 + 300)
+    local repeatPoints = 0
+    for _, signal in ipairs(result.signals) do
+        if signal.kind == "repeatContent" then repeatPoints = signal.points end
+    end
+    H.assertEqual(repeatPoints, 2, "10 分钟以内重复应得 2 分")
+end
+
+local function testShortEnglishWordsAreNotGarbage()
+    -- 普通英文短词不是乱码——否则玩家发 5 条「ok」就会被误判并屏蔽
+    local function garbagePoints(text)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text, keywordHit = false }, 1000)
+        for _, signal in ipairs(result.signals) do
+            if signal.kind == "garbage" then return signal.points end
+        end
+        return 0
+    end
+
+    H.assertEqual(garbagePoints("ok"), 0, "「ok」不应判为乱码")
+    H.assertEqual(garbagePoints("hi"), 0, "「hi」不应判为乱码")
+    H.assertEqual(garbagePoints("gg"), 0, "「gg」不应判为乱码")
+    H.assertEqual(garbagePoints("lol"), 0, "「lol」不应判为乱码")
+    H.assertEqual(garbagePoints("asdfgh"), 2, "「asdfgh」应判为乱码")
+    H.assertEqual(garbagePoints("a1b2c3"), 2, "「a1b2c3」应判为乱码")
+end
+
+testLongDigitRunDetected()
+testRepeatWithinWindowCounts()
+testShortEnglishWordsAreNotGarbage()
 testContactInfoScores()
 testSingleMessageCapsAtFive()
 testLinkScores()
@@ -177,3 +331,9 @@ testNotBlockedBelowThreshold()
 testScoreAtThresholdBlocks()
 testKeywordHitOnlyCountsWhenEnabled()
 testScoreCapsAtHundred()
+testSignalPointsMatchSpec()
+testSignalsKeepNominalPointsWhenCapped()
+testRepeatWindowExpires()
+testFloodWindowExpires()
+testRecoveryWhenScoreFallsBelowThreshold()
+testRecentTextWindowIsCapped()

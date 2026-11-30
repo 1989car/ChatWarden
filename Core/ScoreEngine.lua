@@ -3,13 +3,15 @@ local M = {}
 
 local ScoreEngine = M
 
-ScoreEngine.NORMALIZE_SIGNALS = {
-    repeatContent = "重复内容",
-    floodRate = "刷屏速率",
-    contact = "垃圾联系方式",
-    link = "链接",
-    garbage = "无意义字符",
-    keyword = "关键词命中",
+-- Core 层不持有界面文本（约束：界面文本集中在 API/Locale.lua），
+-- 这里只导出信号「种类」的集合；中文显示名在 API/Locale.lua 的 SIGNAL_NAMES。
+ScoreEngine.SIGNAL_KINDS = {
+    repeatContent = true,
+    floodRate = true,
+    contact = true,
+    link = true,
+    garbage = true,
+    keyword = true,
 }
 
 local MAX_SCORE = 100
@@ -65,10 +67,12 @@ local function detectContact(text)
     if string.find(text, "威信") then return true end
     if string.find(lower, "加v", 1, true) then return true end
     if string.find(lower, "wx", 1, true) then return true end
-    -- 手机号：1 开头共 11 位
-    if string.find(lower, "%f[%d]1[3-9]%d%d%d%d%d%d%d%d%d%f[%D]") then return true end
-    -- 纯长数字串（6 位以上）
-    if string.find(lower, "%f[%d]%d%d%d%d%d%d%f[%D]") then return true end
+    -- 手机号：1 开头共 11 位。注意末尾**不能**加 %f[%D] frontier——
+    -- 那会要求第 11 位后面紧跟非数字，导致 12 位以上的号码反而漏判。
+    if string.find(lower, "%f[%d]1[3-9]%d%d%d%d%d%d%d%d%d") then return true end
+    -- 纯长数字串（6 位及以上）。同样不能加末尾 frontier——
+    -- 加了之后只匹配「恰好 6 位」，真实的 8~10 位 QQ 号反而匹配不到。
+    if string.find(lower, "%f[%d]%d%d%d%d%d%d") then return true end
     -- 邮箱
     if string.find(lower, "[%w%.%-_]+@[%w%.%-_]+%.%a+") then return true end
     return false
@@ -119,8 +123,10 @@ local function detectGarbage(text)
         end
         i = i + charLen
     end
-    -- 乱码短消息：只有「不含汉字」且「字母数字混杂」或「全小写字母」才算乱码。
+    -- 乱码短消息：只有「不含汉字」且「字母数字混杂」或「较长的小写字母串」才算乱码。
     -- 注意不能仅用「长度 <= 3」判断——"代练"、"好的"、"消息1" 都是正常中文短消息。
+    -- 纯小写分支要求至少 4 个字符：否则 "ok"、"hi"、"gg"、"lol" 这类普通英文词
+    -- 也会被判成乱码，攒够 5 条就会误伤正常玩家。
     local charCount = countChars(text)
     if charCount >= 2 and charCount <= 6 and not string.find(text, "[\128-\255]") then
         local hasLetter = string.find(text, "%a") ~= nil
@@ -128,7 +134,7 @@ local function detectGarbage(text)
         if hasLetter and hasDigit then
             return true                      -- 如 "a1b2c3"
         end
-        if hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
+        if charCount >= 4 and hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
             return true                      -- 如 "asdfgh"
         end
     end
@@ -148,17 +154,28 @@ function ScoreEngine.DecayedScore(engine, entry, now)
     if elapsed <= 0 then
         return score
     end
-    local halfLife = math.max(engine.config.halfLifeMinutes, 0.01) * 60
+    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 10, 0.01) * 60
     return score * (0.5 ^ (elapsed / halfLife))
 end
 
 function ScoreEngine.Evaluate(engine, entry, message, now)
+    if engine.config == nil then
+        engine.config = copyConfig(nil)
+    end
     if type(entry) ~= "table" then
         entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
     end
     entry.recentTexts = entry.recentTexts or {}
     entry.recentTimes = entry.recentTimes or {}
     entry.reasons = entry.reasons or {}
+
+    -- 存档里的 recentTexts 可能是旧版本的扁平结构（{ [text] = count }）。
+    -- 遇到非表值就当作一条新的记录重建，避免 info.count 取值报错。
+    for key, value in pairs(entry.recentTexts) do
+        if type(value) ~= "table" then
+            entry.recentTexts[key] = { count = value, last = entry.updated or now }
+        end
+    end
 
     local text = type(message) == "table" and message.text or ""
     local normalized = normalizeText(text)
@@ -218,18 +235,17 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         addSignal("keyword", 1)
     end
 
-    -- 4) 单条消息合计封顶 5 分
-    local total = 0
+    -- 4) 单条消息合计封顶 5 分。
+    -- signals 里保留每个信号的「名义分值」（与规格表一致），
+    -- 只有实际计入分值的合计被压缩到 5 分——否则过滤信息 tab 会显示
+    -- 「垃圾联系方式 3.57 分」这种与规格表对不上的小数。
+    local nominal = 0
     for i = 1, #signals do
-        total = total + signals[i].points
+        nominal = nominal + signals[i].points
     end
-    if total > MAX_SINGLE_MESSAGE_POINTS then
-        local scale = MAX_SINGLE_MESSAGE_POINTS / total
-        for i = 1, #signals do
-            signals[i].points = signals[i].points * scale
-        end
-        total = MAX_SINGLE_MESSAGE_POINTS
-    end
+    local capped = nominal > MAX_SINGLE_MESSAGE_POINTS
+    local applied = capped and MAX_SINGLE_MESSAGE_POINTS or nominal
+    local total = applied
 
     score = score + total
     if score > MAX_SCORE then
@@ -267,6 +283,9 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         score = score,
         blocked = score >= engine.config.threshold,
         signals = signals,
+        applied = applied,     -- 本条实际计入的分值（已封顶）
+        capped = capped,       -- 是否因单条封顶而被压缩
+        entry = entry,         -- 就地更新后的评分记录（调用方可取用）
     }
 end
 
