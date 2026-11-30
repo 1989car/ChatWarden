@@ -36,8 +36,11 @@ local seenOrder = {}
 local SEEN_LIMIT = 200
 
 -- 当前时间戳。抽成函数便于测试替换。
+-- 用 epoch 秒而不是 GetTime()：updated、recentTexts.last、recentTimes 都会写进
+-- SavedVariables，GetTime() 在客户端重启后归零，会让跨会话的比较全部失真。
+-- 代价是 1 秒粒度，对 10 秒与 15 秒的窗口足够。
 function ChatHook.Now()
-    return GetTime()
+    return time()
 end
 
 -- 去重键：同一 lineID 代表同一条消息实例。

@@ -150,7 +150,12 @@ function ScoreEngine.DecayedScore(engine, entry, now)
         return 0
     end
     local elapsed = now - updated
-    if elapsed <= 0 then
+    if elapsed < 0 then
+        -- 时间倒退只可能来自客户端重启（GetTime 归零）或系统时钟回拨。
+        -- 此时存档里的分值已经无法按真实经过时间折算，按「早已过期」处理。
+        return 0
+    end
+    if elapsed == 0 then
         return score
     end
     local halfLife = math.max((engine.config or {}).halfLifeMinutes or 10, 0.01) * 60

@@ -328,7 +328,16 @@ local function testShortEnglishWordsAreNotGarbage()
     H.assertEqual(garbagePoints("a1b2c3"), 2, "「a1b2c3」应判为乱码")
 end
 
+local function testNegativeElapsedDecaysToZero()
+    -- 客户端重启后 GetTime() 归零、存档里是上次会话的大数值，
+    -- 负 elapsed 必须视为「早已过期」，而不是原样保留分值。
+    local e = newEngine()
+    local entry = { score = 10, updated = 1000, recentTexts = {}, recentTimes = {}, reasons = {} }
+    H.assertEqual(ScoreEngine.DecayedScore(e, entry, 500), 0, "负 elapsed 应衰减到 0")
+end
+
 testLongDigitRunDetected()
+testNegativeElapsedDecaysToZero()
 testRepeatWithinWindowCounts()
 testShortEnglishWordsAreNotGarbage()
 testContactInfoScores()
