@@ -154,33 +154,18 @@ local function makeDecision(kind, senderKey, displayName, text, reason, reasonKe
     }
 end
 
--- 关键词动作解析：block 词决定是否拦截，score 词折算成分值（同条消息取最大权重）。
--- settings.keywordEnabled 控制整个关键词阶段——拦截与计分一起失效，
--- 否则「关掉关键词过滤，加词却仍在影响评分」与开关名字矛盾。
+-- 关键词匹配：命中即拦截，返回首个命中的词名。
+-- 词表里只有「拦截」一种动作——评分完全由行为信号决定，关键词不再折算分值。
+-- settings.keywordEnabled 控制整个关键词阶段：关掉后既不拦截也不影响其它判定。
 function ChatHook.EvaluateKeywords(db, settings, text)
     settings = settings or {}
     if not settings.keywordEnabled then
-        return nil, 0
+        return nil
     end
 
     local keywords = (db and db.keywords) or {}
     local hits = ns.KeywordFilter.New(keywords):MatchAll(text or "")
-    local blockedName, points = nil, 0
-    for i = 1, #hits do
-        local name = hits[i]
-        local entry = keywords[name]
-        local action = (type(entry) == "table" and entry.action) or "block"
-        if action == "score" then
-            local weight = type(entry) == "table" and tonumber(entry.weight) or 2
-            weight = math.max(1, math.min(5, weight))
-            if weight > points then
-                points = weight
-            end
-        elseif blockedName == nil then
-            blockedName = name
-        end
-    end
-    return blockedName, points
+    return hits[1]
 end
 
 -- 玩家级判定。黑名单优先于一切；白名单只做精确匹配，
@@ -260,14 +245,11 @@ function ChatHook.PruneRecentMessages(db, now)
 end
 
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
--- 用户之后删词或降级时，该玩家的历史仍然有效。
+-- 用户之后删词时，该玩家的历史仍然有效。
 function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
     local duplicate = ChatHook.TrackDuplicate(db, senderKey, text, now)
 
-    local blockedName, keywordPoints = ChatHook.EvaluateKeywords(db, settings, text)
-    if keywordPoints <= 0 and blockedName and settings.keywordCountsAsScore then
-        keywordPoints = 1
-    end
+    local blockedName = ChatHook.EvaluateKeywords(db, settings, text)
 
     local result = nil
     if settings.scoreEnabled then
@@ -280,9 +262,8 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
         if type(entry) ~= "table" then
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
-        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, keywordPoints = keywordPoints }, now)
-        -- 只被计分词命中的消息不会产生拦截决定，评分列表的显示名只能在这里补，
-        -- 否则列表里会出现小写完整名。
+        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text }, now)
+        -- 评分列表的显示名只能在这里补，否则列表里会出现小写完整名。
         entry.displayName = displayName
         db.scores[senderKey] = entry
     end

@@ -111,7 +111,6 @@ local function runSelfCheck()
         ns.ScoreEngine.SetConfig(engine, {
             threshold = 5,
             halfLifeMinutes = 10,
-            keywordCountsAsScore = true,
         })
         local entry = { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
         local result = ns.ScoreEngine.Evaluate(engine, entry, { text = "加qq123456" }, 0)

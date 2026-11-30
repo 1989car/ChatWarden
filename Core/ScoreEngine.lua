@@ -11,7 +11,6 @@ ScoreEngine.SIGNAL_KINDS = {
     contact = true,
     link = true,
     garbage = true,
-    keyword = true,
     variantContent = true,
 }
 
@@ -356,12 +355,6 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
 
     if detectGarbage(text) then
         addSignal("garbage", 2)
-    end
-
-    -- 关键词分由调用方按词的动作算好：block 词 1 分、score 词按权重，同条消息只计一次。
-    local keywordPoints = message and message.keywordPoints or 0
-    if keywordPoints > 0 then
-        addSignal("keyword", keywordPoints)
     end
 
     -- 4) 单条消息合计封顶 5 分。

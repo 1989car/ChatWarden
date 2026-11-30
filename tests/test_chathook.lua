@@ -46,39 +46,30 @@ local function testDedupeKeyDiffersByLineID()
     H.assertTrue(a ~= b, "不同 lineID 应产生不同键")
 end
 
--- ---------- 关键词动作 ----------
+-- ---------- 关键词 ----------
 
 local function keywords()
     return {
-        ["代练"] = { type = "包含", action = "block", builtin = true },
-        ["招募"] = { type = "包含", action = "score", weight = 2, builtin = true },
-        ["出售"] = { type = "包含", action = "score", weight = 3, builtin = true },
+        ["代练"] = { type = "包含", builtin = true },
+        ["招募"] = { type = "包含", builtin = true },
+        ["出售"] = { type = "包含", builtin = true },
     }
 end
 
-local function testEvaluateKeywordsSplitsByAction()
+local function testEvaluateKeywordsReturnsFirstHit()
     local db = { keywords = keywords() }
 
-    local blocked, points = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "代练私聊")
-    H.assertEqual(blocked, "代练", "block 词应返回词名")
-    H.assertEqual(points, 0, "只有 block 词时不给分")
+    local blocked = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "代练私聊")
+    H.assertEqual(blocked, "代练", "命中时应返回词名")
 
-    local blocked2, points2 = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "公会招募")
-    H.assertNil(blocked2, "score 词不应产生拦截")
-    H.assertEqual(points2, 2, "score 词应按权重给分")
+    local blocked2 = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "公会招募")
+    H.assertEqual(blocked2, "招募", "词表里的每个词都会拦截")
 end
 
-local function testEvaluateKeywordsTakesMaxWeight()
+local function testKeywordsDisabledBlocksNothing()
     local db = { keywords = keywords() }
-    local _, points = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "招募并出售")
-    H.assertEqual(points, 3, "多条 score 词取最大权重")
-end
-
-local function testKeywordsDisabledAddsNoPoints()
-    local db = { keywords = keywords() }
-    local blocked, points = ChatHook.EvaluateKeywords(db, { keywordEnabled = false }, "代练招募")
+    local blocked = ChatHook.EvaluateKeywords(db, { keywordEnabled = false }, "代练招募")
     H.assertNil(blocked, "关闭关键词过滤后不应拦截")
-    H.assertEqual(points, 0, "关闭关键词过滤后不应计分")
 end
 
 -- ---------- 黑名单 / 白名单 ----------
@@ -113,39 +104,32 @@ local function decisionSettings()
         scoreEnabled = true,
         threshold = 99,
         halfLifeMinutes = 10,
-        keywordCountsAsScore = true,
     }
 end
 
-local function testBlockedMessageStillScores()
+local function testBlockedMessageDoesNotScore()
+    -- 关键词只负责拦截，不再给发送者加分：分值只由行为信号决定。
     local db = { keywords = keywords(), scores = {} }
     local settings = decisionSettings()
 
-    local first = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练刷屏", 1000)
+    local first = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练接单", 1000)
     H.assertNotNil(first, "block 词应产生拦截决定")
-    local afterFirst = db.scores["张三-甲"].score
-
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练刷屏", 1005)
-    local afterSecond = db.scores["张三-甲"].score
-
     H.assertEqual(first.reasonKey, "keyword", "block 词应产生关键词拦截")
-    H.assertTrue(afterFirst > 0, "block 词在开关开启时应给 1 分")
-    H.assertTrue(afterSecond > afterFirst, "被关键词拦下的消息仍应累积评分")
+    H.assertEqual(db.scores["张三-甲"].score, 0, "关键词命中不应给发送者加分")
+
+    -- 再发一条不同的消息：不触发重复内容信号，分值仍应保持 0
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练刷副本", 1005)
+    H.assertEqual(db.scores["张三-甲"].score, 0, "被关键词拦下的消息也不应累积关键词分")
 end
 
-local function testKeywordPointsRespectGlobalSwitch()
+local function testKeywordDisabledProducesNoDecision()
     local db = { keywords = keywords(), scores = {} }
     local settings = decisionSettings()
     settings.keywordEnabled = false
 
     H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练", 1000),
         "关闭关键词过滤后不应拦截")
-    H.assertEqual(db.scores["张三-甲"].score, 0, "关闭关键词过滤后不应有关键词分")
-
-    db.scores = {}
-    settings.keywordEnabled = true
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练", 1000)
-    H.assertEqual(db.scores["张三-甲"].score, 1, "block 词在开关开启时给 1 分")
+    H.assertEqual(db.scores["张三-甲"].score, 0, "关闭关键词过滤后不应加分")
 end
 
 local function testScoreThresholdProducesDecision()
@@ -153,17 +137,17 @@ local function testScoreThresholdProducesDecision()
     local settings = decisionSettings()
     settings.threshold = 2
 
-    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "公会招募", 1000)
-    H.assertNotNil(decision, "计分词使分值达到阈值时应产生拦截")
-    H.assertEqual(decision.reasonKey, "score", "计分词导致的拦截原因应为分值")
+    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "加qq123456", 1000)
+    H.assertNotNil(decision, "含联系方式的消息达到阈值时应产生拦截")
+    H.assertEqual(decision.reasonKey, "score", "行为信号导致的拦截原因应为分值")
 end
 
 local function testScoreOnlyHitRecordsDisplayName()
-    -- 只被计分词命中的玩家不会产生拦截决定，评分列表里若不写显示名，
-    -- 就会显示小写完整名。改成 7 个高频计分词后这条路径会被大量触发。
+    -- 只被行为信号记分的玩家不会产生关键词拦截决定，评分列表里若不写显示名，
+    -- 就会显示小写完整名。
     local db = { keywords = keywords(), scores = {} }
-    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "公会招募", 1000)
-    H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被计分词命中的玩家也应记录显示名")
+    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "加qq123456", 1000)
+    H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被行为信号记分的玩家也应记录显示名")
 end
 
 -- ---------- 短窗口重复否决 ----------
@@ -265,13 +249,12 @@ testDedupeKeyIncludesChannel()
 testDedupeKeyDiffersByChannel()
 testDedupeKeyFallsBack()
 testDedupeKeyDiffersByLineID()
-testEvaluateKeywordsSplitsByAction()
-testEvaluateKeywordsTakesMaxWeight()
-testKeywordsDisabledAddsNoPoints()
+testEvaluateKeywordsReturnsFirstHit()
+testKeywordsDisabledBlocksNothing()
 testResolvePlayerVerdictOrdersLists()
 testWhitelistExactOnlyAcrossRealm()
-testBlockedMessageStillScores()
-testKeywordPointsRespectGlobalSwitch()
+testBlockedMessageDoesNotScore()
+testKeywordDisabledProducesNoDecision()
 testScoreThresholdProducesDecision()
 testScoreOnlyHitRecordsDisplayName()
 testDuplicateWithinWindowIsBlocked()

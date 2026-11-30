@@ -24,8 +24,6 @@ L.TOGGLE_FILTERED_TAB = "启用过滤信息 tab"
 L.TOGGLE_FILTERED_TAB_TOOLTIP = "被过滤的消息全部显示在这个聊天 tab 中。"
 L.TOGGLE_EXEMPT_FRIENDS = "豁免好友与队友"
 L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP = "好友、公会成员、队伍与团队成员不参与过滤与计分。"
-L.TOGGLE_KEYWORD_COUNTS = "关键词命中计入评分"
-L.TOGGLE_KEYWORD_COUNTS_TOOLTIP = "被拦截的关键词消息是否也给发送者加分。"
 
 L.SLIDER_THRESHOLD = "屏蔽阈值"
 L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"
@@ -51,17 +49,12 @@ L.BUTTON_ADD = "添加"
 L.BUTTON_REMOVE = "删除"
 L.BUTTON_CLEAR = "清空"
 L.BUTTON_RESET_SCORES = "清空评分记录"
-L.BUTTON_SCORE_UP = "+1"
-L.BUTTON_SCORE_DOWN = "-1"
 L.BUTTON_BLACKLIST = "黑名单"
-L.BUTTON_SET_BLOCK = "设为拦截"
-L.BUTTON_SET_SCORE = "设为加分"
 L.INPUT_PLACEHOLDER_KEYWORD = "输入关键词后回车添加"
 L.INPUT_PLACEHOLDER_PLAYER = "输入玩家名后回车添加"
 L.INPUT_WHITELIST_HINT = "填 名字-服务器，精确匹配"
--- 关键词动作的显示名，与 Core/Storage.lua 的 action 取值对应
+-- 关键词只有「拦截」一种动作：命中即拦，评分交给行为信号
 L.ACTION_BLOCK = "拦截"
-L.ACTION_SCORE_FMT = "加分 %.0f"
 -- 三个列表的空状态提示，列表为空时显示在内容顶部
 L.LIST_EMPTY_KEYWORDS = "还没有关键词。"
 L.LIST_EMPTY_SCORES = "还没有评分记录。"
@@ -96,7 +89,6 @@ L.SIGNAL_NAMES = {
     contact = "垃圾联系方式",
     link = "链接",
     garbage = "无意义字符",
-    keyword = "关键词命中",
     variantContent = "变体内容",
 }
 

@@ -18,7 +18,7 @@ tests/              离线断言
 | --- | --- |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、v1→v2 迁移、旧版数组关键词归一化与版本号 |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
-| `Core/ScoreEngine.lua` | 七类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
+| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |

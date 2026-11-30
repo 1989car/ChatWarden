@@ -1,6 +1,14 @@
 local H = require("tests.harness")
 local Storage = H.loadModule("Core/Storage.lua")
 
+local function countKeys(t)
+    local count = 0
+    for _ in pairs(t) do
+        count = count + 1
+    end
+    return count
+end
+
 local function testDefaultsAreFilled()
     local db = {}
     Storage.EnsureDefaults(db)
@@ -13,44 +21,107 @@ local function testDefaultsAreFilled()
     H.assertEqual(db.settings.threshold, 20, "屏蔽阈值默认 20")
     H.assertEqual(db.settings.halfLifeMinutes, 30, "半衰期默认 30 分钟")
     H.assertEqual(db.settings.exemptFriends, true, "默认豁免好友与队友")
-    H.assertEqual(db.settings.keywordCountsAsScore, true, "关键词命中默认计入评分")
     H.assertEqual(db.settings.logLimit, 200, "过滤记录上限默认 200")
+    H.assertNil(db.settings.keywordCountsAsScore, "已删除的开关不应留在存档里")
     H.assertEqual(db.version, Storage.CURRENT_VERSION, "版本号应写入")
 end
 
-local function testBuiltinKeywordsCarryAction()
+local function testBuiltinKeywordsAreBlockOnly()
     local db = {}
     Storage.EnsureDefaults(db)
 
-    H.assertEqual(#Storage.BUILTIN_KEYWORDS, 14, "内置词表 14 条")
+    H.assertEqual(#Storage.BUILTIN_KEYWORDS, 7, "内置词表 7 条")
     H.assertNotNil(db.keywords["代练"], "应包含内置词「代练」")
     H.assertEqual(db.keywords["代练"].type, "包含", "默认匹配方式为包含")
-    H.assertEqual(db.keywords["代练"].action, "block", "广告词默认拦截")
     H.assertEqual(db.keywords["代练"].builtin, true, "内置词应标记 builtin")
-    H.assertEqual(db.keywords["招募"].action, "score", "泛商业词默认计分")
-    H.assertEqual(db.keywords["招募"].weight, 2, "计分词权重为 2")
+    H.assertNil(db.keywords["代练"].action, "词条上不应残留 action")
+    H.assertNil(db.keywords["代练"].weight, "词条上不应残留 weight")
+
+    for _, word in ipairs({ "招募", "收徒", "拉人", "出售", "带本", "带刷", "私聊我" }) do
+        H.assertNil(db.keywords[word], "旧的计分内置词「" .. word .. "」不应进词表")
+    end
 end
 
-local function testLegacySaveWithoutVersionIsMigrated()
-    -- 老存档没有 version 字段，不能被当成 v2 而跳过迁移
+local function testSaveWithoutVersionGetsCurrentVersion()
+    -- 老存档没有 version 字段：版本号只是形态标记，不参与迁移判断
     local db = { keywords = { ["代练"] = { type = "包含", builtin = true } } }
     Storage.EnsureDefaults(db)
 
-    H.assertEqual(db.version, 2, "迁移后版本号应为 2")
-    H.assertEqual(db.keywords["代练"].action, "block", "内置广告词应迁为拦截")
+    H.assertEqual(db.version, Storage.CURRENT_VERSION, "补齐后版本号应为当前版本")
+    H.assertEqual(db.keywords["代练"].type, "包含", "内置词不应被改动")
 end
 
-local function testMigrationPreservesUserEdits()
+local function testUserEditsArePreserved()
     local db = { keywords = {
-        ["招募"] = { type = "整词", builtin = true },
         ["我的词"] = { type = "整词", builtin = false },
     } }
     Storage.EnsureDefaults(db)
 
-    H.assertEqual(db.keywords["招募"].action, "score", "内置泛商业词迁为计分")
-    H.assertEqual(db.keywords["招募"].type, "整词", "用户改过的匹配模式不应被覆盖")
-    H.assertEqual(db.keywords["我的词"].action, "block", "用户自建词默认拦截")
-    H.assertEqual(db.keywords["我的词"].type, "整词", "用户自建词的匹配模式不变")
+    H.assertEqual(db.keywords["我的词"].type, "整词", "用户改过的匹配模式不应被覆盖")
+    H.assertEqual(db.keywords["我的词"].builtin, false, "用户自建词不应被标成内置")
+    H.assertNil(db.keywords["我的词"].action, "词条上不应残留 action")
+end
+
+local function testScoreBuiltinWordsAreRemoved()
+    local db = { keywords = {
+        ["招募"] = { type = "包含", action = "score", weight = 2, builtin = true },
+        ["收徒"] = { type = "包含", action = "score", weight = 2, builtin = true },
+    } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNil(db.keywords["招募"], "旧的计分内置词应从词表移除")
+    H.assertNil(db.keywords["收徒"], "旧的计分内置词应从词表移除")
+    H.assertEqual(db.removedBuiltin["招募"], true, "移除的计分内置词应记入 removedBuiltin")
+    H.assertEqual(db.removedBuiltin["收徒"], true, "移除的计分内置词应记入 removedBuiltin")
+end
+
+local function testUserBlockedScoreBuiltinIsKept()
+    -- 用户把计分内置词手动改成拦截：那是用户留下的意图，不该被迁移删掉
+    local db = { keywords = {
+        ["带本"] = { type = "整词", action = "block", builtin = true },
+    } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNotNil(db.keywords["带本"], "用户改成拦截的计分内置词应保留")
+    H.assertEqual(db.keywords["带本"].type, "整词", "匹配模式不应被覆盖")
+    H.assertNil(db.keywords["带本"].action, "词条上不应残留 action")
+end
+
+local function testUserScoreKeywordBecomesBlockKeyword()
+    local db = { keywords = {
+        ["我的计分词"] = { type = "包含", action = "score", weight = 3 },
+    } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNotNil(db.keywords["我的计分词"], "用户自建的词应保留")
+    H.assertNil(db.keywords["我的计分词"].action, "计分动作应被清掉")
+    H.assertNil(db.keywords["我的计分词"].weight, "权重应被清掉")
+    H.assertEqual(db.keywords["我的计分词"].type, "包含", "匹配模式不变")
+end
+
+local function testNormalizationIsIdempotent()
+    local db = { keywords = {
+        ["招募"] = { type = "包含", action = "score", weight = 2, builtin = true },
+        ["我的词"] = { type = "整词", action = "block" },
+    } }
+    Storage.EnsureDefaults(db)
+
+    local function snapshot()
+        local result = {}
+        for name, entry in pairs(db.keywords) do
+            result[name] = tostring(entry.type) .. "/" .. tostring(entry.builtin)
+        end
+        return result
+    end
+
+    local first = snapshot()
+    Storage.EnsureDefaults(db)
+    local second = snapshot()
+
+    H.assertEqual(countKeys(second), countKeys(first), "重复归一化后词表条目数不应变化")
+    for name, value in pairs(first) do
+        H.assertEqual(second[name], value, "重复归一化后词条应一致：" .. name)
+    end
 end
 
 local function testMigrationDoesNotResurrectRemovedBuiltin()
@@ -147,9 +218,9 @@ local function testLegacyArrayKeywordsAreNormalized()
     Storage.EnsureDefaults(db)
 
     H.assertNotNil(db.keywords["卖号"], "旧版数组词条应迁成按词名索引")
-    H.assertEqual(db.keywords["卖号"].action, "block", "旧版词条的动作应保留")
     H.assertEqual(db.keywords["卖号"].type, "包含", "旧版词条缺匹配方式时按包含处理")
     H.assertEqual(db.keywords["卖号"].builtin, false, "旧版自定义词不应标成内置")
+    H.assertNil(db.keywords["卖号"].action, "旧版词条的动作应被丢弃")
     H.assertNil(db.keywords[1], "旧版数组的数字键应被清掉")
     H.assertNil(db.keywords[2], "旧版数组的数字键应被清掉")
 
@@ -162,13 +233,13 @@ local function testLegacyArrayKeywordsAreNormalized()
     H.assertTrue(ok, "迁移后的关键词表键应全是字符串，能安全排序")
 end
 
-local function testLegacyArrayKeepsUserActionAndWeight()
+local function testLegacyArrayScoreBuiltinIsRemoved()
+    -- 旧版数组里的计分内置词（拉人）不该作为自定义词留下来
     local db = { keywords = { { word = "拉人", score = 3, action = "score" } } }
     Storage.EnsureDefaults(db)
 
-    H.assertEqual(db.keywords["拉人"].action, "score", "旧版计分词的动作应保留")
-    H.assertEqual(db.keywords["拉人"].weight, 3, "旧版 score 应映射为 weight")
-    H.assertEqual(db.keywords["拉人"].builtin, true, "内置词应带 builtin 标记")
+    H.assertNil(db.keywords["拉人"], "旧版计分内置词数组条目应被移除")
+    H.assertEqual(db.removedBuiltin["拉人"], true, "移除的计分内置词应记入 removedBuiltin")
 end
 
 local function testLegacyStringArrayKeywordsAreNormalized()
@@ -181,12 +252,16 @@ local function testLegacyStringArrayKeywordsAreNormalized()
 end
 
 testDefaultsAreFilled()
-testBuiltinKeywordsCarryAction()
+testBuiltinKeywordsAreBlockOnly()
+testSaveWithoutVersionGetsCurrentVersion()
+testUserEditsArePreserved()
+testScoreBuiltinWordsAreRemoved()
+testUserBlockedScoreBuiltinIsKept()
+testUserScoreKeywordBecomesBlockKeyword()
+testNormalizationIsIdempotent()
 testLegacyArrayKeywordsAreNormalized()
-testLegacyArrayKeepsUserActionAndWeight()
+testLegacyArrayScoreBuiltinIsRemoved()
 testLegacyStringArrayKeywordsAreNormalized()
-testLegacySaveWithoutVersionIsMigrated()
-testMigrationPreservesUserEdits()
 testMigrationDoesNotResurrectRemovedBuiltin()
 testWhitelistIsInitialized()
 testRecentMessagesIsInitialized()

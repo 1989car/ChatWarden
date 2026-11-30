@@ -16,14 +16,12 @@ local category = nil
 
 local ROW_HEIGHT = 26
 local CONTENT_WIDTH = 560
--- 行内列宽：名称 200 + 右侧信息 150 + 四个按钮（44+64+32+32）与三处 4px 间距 = 544，不超过 560
+-- 行内列宽：名称 200 + 右侧信息 150 + 两个按钮（44+64）与一处 4px 间距 = 462，不超过 560
 local LABEL_WIDTH = 200
 local RIGHT_WIDTH = 150
 local BUTTON_WIDTH_TEXT = 44     -- 删除
--- 动作按钮要放四字文案。简中客户端按钮字体是 ARKai_T 15px，
--- 「设为拦截」「设为加分」约 60px，44px 的宽度会让文字溢出、压到相邻的「删除」按钮。
-local BUTTON_WIDTH_ACTION = 64   -- 黑名单 / 设为拦截 / 设为加分
-local BUTTON_WIDTH_SCORE = 32    -- +1 / -1
+-- 「黑名单」是三字文案，44px 的宽度在简中客户端的 ARKai_T 15px 字体下会溢出。
+local BUTTON_WIDTH_ACTION = 64   -- 黑名单
 local BUTTON_GAP = 4
 
 local function db()
@@ -175,32 +173,24 @@ local function acquireRow(list, index)
     right:SetWidth(RIGHT_WIDTH)
     right:SetJustifyH("LEFT")
 
-    -- 按钮在行右侧从右往左依次为：删除、黑名单、-1、+1。
-    -- 关键词与黑名单列表只用到「删除」，其余由 placeRow 隐藏。
+    -- 按钮在行右侧从右往左依次为：删除、黑名单。
+    -- 关键词与白名单列表只用到「删除」，其余由 placeRow 隐藏。
     local remove = createRowButton(row, L.BUTTON_REMOVE, BUTTON_WIDTH_TEXT)
     remove:SetPoint("RIGHT", row, "RIGHT", 0, 0)
 
     local blacklist = createRowButton(row, L.BUTTON_BLACKLIST, BUTTON_WIDTH_ACTION)
     blacklist:SetPoint("RIGHT", remove, "LEFT", -BUTTON_GAP, 0)
 
-    local down = createRowButton(row, L.BUTTON_SCORE_DOWN, BUTTON_WIDTH_SCORE)
-    down:SetPoint("RIGHT", blacklist, "LEFT", -BUTTON_GAP, 0)
-
-    local up = createRowButton(row, L.BUTTON_SCORE_UP, BUTTON_WIDTH_SCORE)
-    up:SetPoint("RIGHT", down, "LEFT", -BUTTON_GAP, 0)
-
     row.label = label
     row.right = right
     row.remove = remove
     row.blacklist = blacklist
-    row.down = down
-    row.up = up
     list.rows[index] = row
     return row
 end
 
 -- 行内按钮的字段名，顺序与从右往左的排布一致
-local ROW_BUTTONS = { "remove", "blacklist", "down", "up" }
+local ROW_BUTTONS = { "remove", "blacklist" }
 
 -- actions = { remove = fn, blacklist = fn, down = fn, up = fn }
 -- 未提供回调的按钮一律隐藏，这样同一套行对象能同时服务三个列表。
@@ -267,7 +257,6 @@ function SettingsPanel.Register()
     registerToggle(category, "scoreEnabled", L.TOGGLE_SCORE, L.TOGGLE_SCORE_TOOLTIP, true)
     registerToggle(category, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
     registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
-    registerToggle(category, "keywordCountsAsScore", L.TOGGLE_KEYWORD_COUNTS, L.TOGGLE_KEYWORD_COUNTS_TOOLTIP, true)
 
     registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
@@ -357,18 +346,14 @@ local function rebuildKeywords(current)
     for i, name in ipairs(names) do
         local entry = current.keywords[name]
         if type(entry) == "table" then
-            -- 右侧显示「匹配模式 · 动作」，内置词再追加标记
-            local actionText = L.ACTION_BLOCK
-            if entry.action == "score" then
-                actionText = string.format(L.ACTION_SCORE_FMT, entry.weight or 2)
-            end
-            local rightText = tostring(entry.type) .. " · " .. actionText
+            -- 右侧显示「匹配模式 · 拦截」，内置词再追加标记。
+            -- 词表里只有拦截一种动作：命中即拦，评分交给行为信号。
+            local rightText = tostring(entry.type) .. " · " .. L.ACTION_BLOCK
             if entry.builtin then
                 rightText = rightText .. L.LIST_KEYWORD_BUILTIN_SUFFIX
             end
 
-            -- 动作切换复用行内「黑名单」槽位，文案在下面按当前动作改写
-            local row = placeRow(list, i, name, rightText, {
+            placeRow(list, i, name, rightText, {
                 remove = function()
                     local value = db()
                     if entry.builtin then
@@ -377,47 +362,10 @@ local function rebuildKeywords(current)
                     value.keywords[name] = nil
                     SettingsPanel.RebuildLists()
                 end,
-                blacklist = function()
-                    local value = db()
-                    local target = value.keywords[name]
-                    if type(target) ~= "table" then
-                        return
-                    end
-                    if target.action == "score" then
-                        target.action = "block"
-                        target.weight = nil
-                    else
-                        target.action = "score"
-                        target.weight = 2
-                    end
-                    SettingsPanel.RebuildLists()
-                end,
             })
-            row.blacklist:SetText(entry.action == "score" and L.BUTTON_SET_BLOCK or L.BUTTON_SET_SCORE)
         end
     end
     finishRows(list, #names, L.LIST_EMPTY_KEYWORDS)
-end
-
--- 手动加减分：每次点击都重新取最新存档，避免持有过期引用。
--- 加到 100 封顶，减到 0 时直接删除该条记录。
-local function adjustScore(key, delta)
-    local value = db()
-    local entry = value.scores[key]
-    if type(entry) ~= "table" then
-        return
-    end
-    local score = (entry.score or 0) + delta
-    if score > 100 then
-        score = 100
-    end
-    if score <= 0 then
-        value.scores[key] = nil
-    else
-        entry.score = score
-        entry.updated = ns.ChatHook.Now()
-    end
-    SettingsPanel.RebuildLists()
 end
 
 local function rebuildScores(current)
@@ -447,7 +395,7 @@ local function rebuildScores(current)
         if #reasonNames > 0 then
             rightText = rightText .. "  " .. string.format(L.LIST_REASON_FORMAT, table.concat(reasonNames, "、"))
         end
-        local row = placeRow(list, i, item.name, rightText, {
+        placeRow(list, i, item.name, rightText, {
             remove = function()
                 local value = db()
                 value.scores[item.key] = nil
@@ -461,16 +409,7 @@ local function rebuildScores(current)
                 }
                 SettingsPanel.RebuildLists()
             end,
-            up = function()
-                adjustScore(item.key, 1)
-            end,
-            down = function()
-                adjustScore(item.key, -1)
-            end,
         })
-        -- 行对象按序号复用，关键词列表把该槽位文案改成了「设为拦截 / 设为加分」，
-        -- 这里必须复位，否则评分行会显示关键词的动作按钮。
-        row.blacklist:SetText(L.BUTTON_BLACKLIST)
     end
     finishRows(list, #entries, L.LIST_EMPTY_SCORES)
 end

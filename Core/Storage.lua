@@ -1,34 +1,54 @@
--- 存档结构、默认值与版本迁移。不依赖任何游戏 API。
+-- 存档结构、默认值与存档形态归一化。不依赖任何游戏 API。
+--
+-- 迁移不按版本号门控，而是靠两个幂等的归一化函数（每次 EnsureDefaults 都跑）：
+-- 版本号门控会漏掉「已经写着新版本号却仍是旧形态」的存档——
+-- 上一轮线上崩溃（attempt to compare string with number）就是这么来的。
 local M = {}
 
 local Storage = M
 
-Storage.CURRENT_VERSION = 2
+Storage.CURRENT_VERSION = 3
 
--- 内置词按确定性分两类：
--- block 只收「几乎只出现在广告里」的词；score 是交易/组队频道的日常词，
--- 命中后按 weight 计入评分，由阈值与衰减决定是否屏蔽。
+-- 内置词只收「几乎只出现在广告里」的词：命中即拦截。
+-- 交易/组队频道的日常词（招募、出售、带本…）曾是计分词，新模型里已不再是关键词，
+-- 评分改由重复内容、刷屏速率、垃圾联系方式、链接、无意义字符、变体内容这些行为信号决定。
 -- 只读：消费方不得修改本数组，否则会污染模块状态。
 Storage.BUILTIN_KEYWORDS = {
-    { word = "代练", action = "block" },
-    { word = "代打", action = "block" },
-    { word = "工作室", action = "block" },
-    { word = "外挂", action = "block" },
-    { word = "脚本", action = "block" },
-    { word = "代售", action = "block" },
-    { word = "秒团", action = "block" },
-    { word = "招募", action = "score", weight = 2 },
-    { word = "收徒", action = "score", weight = 2 },
-    { word = "拉人", action = "score", weight = 2 },
-    { word = "出售", action = "score", weight = 2 },
-    { word = "带本", action = "score", weight = 2 },
-    { word = "带刷", action = "score", weight = 2 },
-    { word = "私聊我", action = "score", weight = 2 },
+    { word = "代练" },
+    { word = "代打" },
+    { word = "工作室" },
+    { word = "外挂" },
+    { word = "脚本" },
+    { word = "代售" },
+    { word = "秒团" },
+}
+
+-- 旧版（动作模型）的 7 个计分内置词。新模型里没有「加分」这个落点，
+-- 它们默认从词表移除；用户显式改成过「拦截」的除外——那是用户留下的意图。
+Storage.REMOVED_SCORE_BUILTINS = {
+    ["招募"] = true,
+    ["收徒"] = true,
+    ["拉人"] = true,
+    ["出售"] = true,
+    ["带本"] = true,
+    ["带刷"] = true,
+    ["私聊我"] = true,
 }
 
 local BUILTIN_BY_NAME = {}
 for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
     BUILTIN_BY_NAME[record.word] = record
+end
+
+-- 历史上出现过的全部内置词（含已移除的 7 个计分词）。
+-- 旧版数组形态的词条迁成按词名索引时，用它判断「这个词原本是内置词」，
+-- 否则旧的计分内置词会被当成用户自建词留下来。
+local KNOWN_BUILTIN_NAMES = {}
+for word in pairs(BUILTIN_BY_NAME) do
+    KNOWN_BUILTIN_NAMES[word] = true
+end
+for word in pairs(Storage.REMOVED_SCORE_BUILTINS) do
+    KNOWN_BUILTIN_NAMES[word] = true
 end
 
 local DEFAULT_CHANNEL_FLAGS = {
@@ -48,7 +68,6 @@ local DEFAULT_SETTINGS = {
     threshold = 20,
     halfLifeMinutes = 30,
     exemptFriends = true,
-    keywordCountsAsScore = true,
     logLimit = 200,
     channels = DEFAULT_CHANNEL_FLAGS,
 }
@@ -69,29 +88,57 @@ function Storage.CopyDefaults()
     return copy
 end
 
--- 把 v1 存档的关键词补上动作字段。只写 action / weight，绝不覆盖 type：
--- 用户可能把内置词改成了「整词」，那是他的选择。
--- 返回被迁移的条目数，便于测试与后续诊断。
-function Storage.Migrate(db, fromVersion)
-    if type(db) ~= "table" or (tonumber(fromVersion) or 1) >= Storage.CURRENT_VERSION then
+-- 动作模型（每词一个 block / score）→ 拦截模型（命中即拦）的迁移：
+--   1. 旧的 7 个计分内置词（招募、收徒、拉人、出售、带本、带刷、私聊我）从词表移除，
+--      并写入 removedBuiltin，防止以后重新注入；用户显式改成过「拦截」的除外。
+--   2. 用户自建且动作为「加分」的词转成拦截词：新模型下它没有别的落点。
+--   3. 所有词条上残留的 action / weight 字段删除，词条收敛为 { type, builtin }。
+-- 与版本号无关：旧存档可能已经写着新的 version，却仍然是旧形态
+-- （上一轮线上崩溃的根因就是「存档写着 version=2 却留着数组形态的关键词」）。
+-- 幂等：每次 EnsureDefaults 都跑一遍，跑多少遍结果都一样。
+-- 返回被改动的条目数，便于测试与诊断。
+function Storage.NormalizeKeywordActions(db)
+    if type(db) ~= "table" or type(db.keywords) ~= "table" then
         return 0
     end
-    local migrated = 0
-    for name, entry in pairs(db.keywords or {}) do
-        if type(entry) == "table" and entry.action == nil then
-            local builtin = entry.builtin and BUILTIN_BY_NAME[name]
-            if builtin then
-                entry.action = builtin.action
-                if builtin.weight then
-                    entry.weight = builtin.weight
-                end
-            else
-                entry.action = "block"
-            end
-            migrated = migrated + 1
+    if type(db.removedBuiltin) ~= "table" then
+        db.removedBuiltin = {}
+    end
+
+    local keywords = db.keywords
+    local names = {}
+    for name in pairs(keywords) do
+        if type(name) == "string" then
+            names[#names + 1] = name
         end
     end
-    return migrated
+    table.sort(names)
+
+    local changed = 0
+    for _, name in ipairs(names) do
+        local entry = keywords[name]
+        if type(entry) == "table" then
+            local isRemovedScoreBuiltin = entry.builtin == true and Storage.REMOVED_SCORE_BUILTINS[name] == true
+            if isRemovedScoreBuiltin and entry.action ~= "block" then
+                keywords[name] = nil
+                db.removedBuiltin[name] = true
+                changed = changed + 1
+            else
+                if entry.action ~= nil or entry.weight ~= nil then
+                    entry.action = nil
+                    entry.weight = nil
+                    changed = changed + 1
+                end
+                if type(entry.type) ~= "string" or entry.type == "" then
+                    entry.type = "包含"
+                end
+                if entry.builtin == nil then
+                    entry.builtin = false
+                end
+            end
+        end
+    end
+    return changed
 end
 
 -- 旧版存档把关键词存成数组：{ {word="代练", score=2, action="block"}, ... }。
@@ -130,31 +177,18 @@ function Storage.NormalizeKeywords(db)
 
         -- 词名已存在（新版形态的条目更可信）时，只丢数组槽位，不覆盖新条目
         if word and word ~= "" and keywords[word] == nil then
-            local action = "block"
             local matchType = "包含"
             if type(entry) == "table" then
-                if entry.action == "score" or entry.action == "block" then
-                    action = entry.action
-                end
                 if type(entry.type) == "string" and entry.type ~= "" then
                     matchType = entry.type
                 end
             end
 
-            local normalized = {
+            -- 旧版的 action / weight 一律丢弃：新模型里只有「拦截」一种动作
+            keywords[word] = {
                 type = matchType,
-                action = action,
-                builtin = BUILTIN_BY_NAME[word] ~= nil,
+                builtin = KNOWN_BUILTIN_NAMES[word] == true,
             }
-            if action == "score" then
-                -- 旧版用 score 记权重，新版叫 weight
-                local weight
-                if type(entry) == "table" then
-                    weight = tonumber(entry.weight) or tonumber(entry.score)
-                end
-                normalized.weight = math.max(1, math.min(5, weight or 2))
-            end
-            keywords[word] = normalized
             migrated = migrated + 1
         end
 
@@ -177,13 +211,14 @@ function Storage.EnsureDefaults(db)
         end
     end
 
-    -- 版本号必须在迁移之后再写：老存档没有 version 字段，
-    -- 若在此处直接赋成当前版本，下面的 Migrate 会以为已经迁过而整体跳过。
-    local oldVersion = tonumber(db.version) or 1
-
+    -- 版本号写在最后：它只是存档形态的标记，不参与迁移判断。
+    -- 迁移全部由幂等的归一化函数完成（NormalizeKeywords / NormalizeKeywordActions），
+    -- 它们每次都跑——旧存档可能已经写着新的 version，却仍然是旧形态。
     if type(db.settings) ~= "table" then
         db.settings = {}
     end
+    -- 旧版的「关键词命中计入评分」开关已经删除，存档里不留孤儿字段
+    db.settings.keywordCountsAsScore = nil
     local defaults = Storage.CopyDefaults()
     for key, value in pairs(defaults) do
         if type(value) == "table" then
@@ -226,18 +261,18 @@ function Storage.EnsureDefaults(db)
     -- 否则它和新写入的内置词混在一张表里，排序会报 "attempt to compare string with number"。
     Storage.NormalizeKeywords(db)
 
+    -- 动作模型 → 拦截模型：删掉旧的计分内置词，清掉所有词条上的 action / weight。
+    Storage.NormalizeKeywordActions(db)
+
     for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
         if db.keywords[record.word] == nil and not db.removedBuiltin[record.word] then
             db.keywords[record.word] = {
                 type = "包含",
-                action = record.action,
-                weight = record.weight,
                 builtin = true,
             }
         end
     end
 
-    Storage.Migrate(db, oldVersion)
     db.version = Storage.CURRENT_VERSION
 
     return db
