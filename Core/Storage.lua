@@ -145,6 +145,9 @@ function Storage.EnsureDefaults(db)
     if type(db.whitelist) ~= "table" then
         db.whitelist = {}
     end
+    if type(db.recentMessages) ~= "table" then
+        db.recentMessages = {}
+    end
     if type(db.filteredLog) ~= "table" then
         db.filteredLog = {}
     end

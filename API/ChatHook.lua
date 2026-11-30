@@ -196,9 +196,72 @@ function ChatHook.ResolvePlayerVerdict(db, senderKey)
     return "inspect"
 end
 
+-- 短窗口重复否决：同一玩家在 15 秒内发两条归一化后完全相同的消息，第 2 条直接拦。
+-- 记录放在独立的 db.recentMessages 里，不跟评分记录共用——评分记录会被
+-- ScoreStore 的清理删掉，且关闭自动评分时根本不更新。
+local DUPLICATE_WINDOW = 15
+
+-- 返回 true 表示本次命中重复。命中时同样更新时间戳，
+-- 这样持续刷屏者每次都会被拦，而不是隔一条放行一次。
+function ChatHook.TrackDuplicate(db, senderKey, text, now)
+    if type(db) ~= "table" then
+        return false
+    end
+    if type(db.recentMessages) ~= "table" then
+        db.recentMessages = {}
+    end
+    local texts = db.recentMessages[senderKey]
+    if type(texts) ~= "table" then
+        texts = {}
+        db.recentMessages[senderKey] = texts
+    end
+
+    for key, stamp in pairs(texts) do
+        if now - stamp > DUPLICATE_WINDOW then
+            texts[key] = nil
+        end
+    end
+
+    local normalized = ns.ScoreEngine.NormalizeText(text)
+    if normalized == "" then
+        return false
+    end
+
+    local duplicate = texts[normalized] ~= nil
+    texts[normalized] = now
+    return duplicate
+end
+
+-- 定时清理：把窗口外的文本条目删掉，整条过期的玩家直接移除。返回清理的玩家数。
+function ChatHook.PruneRecentMessages(db, now)
+    if type(db) ~= "table" or type(db.recentMessages) ~= "table" then
+        return 0
+    end
+    local removed = 0
+    for senderKey, texts in pairs(db.recentMessages) do
+        if type(texts) ~= "table" then
+            db.recentMessages[senderKey] = nil
+            removed = removed + 1
+        else
+            for key, stamp in pairs(texts) do
+                if now - stamp > DUPLICATE_WINDOW then
+                    texts[key] = nil
+                end
+            end
+            if next(texts) == nil then
+                db.recentMessages[senderKey] = nil
+                removed = removed + 1
+            end
+        end
+    end
+    return removed
+end
+
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词或降级时，该玩家的历史仍然有效。
 function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
+    local duplicate = ChatHook.TrackDuplicate(db, senderKey, text, now)
+
     local blockedName, keywordPoints = ChatHook.EvaluateKeywords(db, settings, text)
     if keywordPoints <= 0 and blockedName and settings.keywordCountsAsScore then
         keywordPoints = 1
@@ -224,7 +287,13 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
 
     local score = result and result.score or 0
 
-    -- 关键词原因对用户更可解释，优先显示
+    -- 重复消息比关键词更具体，优先作为拦截原因
+    if duplicate then
+        return makeDecision(kind, senderKey, displayName, text,
+            ns.Locale.REASON_DUPLICATE, "duplicate", score)
+    end
+
+    -- 关键词原因对用户更可解释，优先于分值
     if blockedName then
         return makeDecision(kind, senderKey, displayName, text,
             string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score)

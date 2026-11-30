@@ -24,6 +24,7 @@ local REASON_COLORS = {
     keyword = "|cffffd100",
     score = "|cffff8000",
     blacklist = "|cffff4040",
+    duplicate = "|cff40c0ff",
 }
 
 local function db()

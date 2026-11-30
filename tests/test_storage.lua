@@ -67,6 +67,13 @@ local function testWhitelistIsInitialized()
     H.assertEqual(type(db.whitelist), "table", "白名单应初始化为空表")
 end
 
+local function testRecentMessagesIsInitialized()
+    local db = {}
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(type(db.recentMessages), "table", "短窗口记录应初始化为空表")
+end
+
 local function testRemovedBuiltinStaysRemoved()
     local db = { removedBuiltin = { ["代练"] = true } }
     Storage.EnsureDefaults(db)
@@ -135,6 +142,7 @@ testLegacySaveWithoutVersionIsMigrated()
 testMigrationPreservesUserEdits()
 testMigrationDoesNotResurrectRemovedBuiltin()
 testWhitelistIsInitialized()
+testRecentMessagesIsInitialized()
 testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()

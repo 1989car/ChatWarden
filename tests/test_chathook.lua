@@ -165,6 +165,65 @@ local function testScoreOnlyHitRecordsDisplayName()
     H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被计分词命中的玩家也应记录显示名")
 end
 
+-- ---------- 短窗口重复否决 ----------
+
+local function duplicateDb()
+    return { keywords = keywords(), scores = {}, recentMessages = {} }
+end
+
+local function testDuplicateWithinWindowIsBlocked()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000),
+        "第一条不应被拦")
+    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1010)
+    H.assertNotNil(second, "15 秒内的相同消息应被拦")
+    H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
+end
+
+local function testDuplicateOutsideWindowPasses()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000)
+    local later = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1016)
+    H.assertNil(later, "超过 15 秒的相同消息不应被拦")
+end
+
+local function testSpacedTextIsNotDuplicate()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求带本", 1000)
+    local spaced = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1010)
+    H.assertNil(spaced, "归一化不合并空格，加空格不算重复")
+end
+
+local function testDuplicateWorksWhenScoringDisabled()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    settings.scoreEnabled = false
+    settings.keywordEnabled = false
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1005)
+    H.assertNotNil(second, "关闭评分与关键词后短窗口仍应生效")
+    H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
+end
+
+local function testPruneRemovesStalePlayers()
+    local db = { recentMessages = { ["张三-甲"] = { ["旧消息"] = 1000 } } }
+    H.assertEqual(ChatHook.PruneRecentMessages(db, 3000), 1, "过期玩家应被清理")
+    H.assertNil(db.recentMessages["张三-甲"], "空玩家条目应整条移除")
+end
+
+local function testPruneKeepsFreshEntries()
+    local db = { recentMessages = {
+        ["张三-甲"] = { ["新消息"] = 2990, ["旧消息"] = 1000 },
+        ["李四-甲"] = { ["新消息"] = 2995 },
+    } }
+    H.assertEqual(ChatHook.PruneRecentMessages(db, 3000), 0, "没有整条过期的玩家时不应计数")
+    H.assertNotNil(db.recentMessages["张三-甲"]["新消息"], "窗口内的条目应保留")
+    H.assertNil(db.recentMessages["张三-甲"]["旧消息"], "窗口外的条目应删除")
+end
+
 testDedupeKeyPrefersLineID()
 testDedupeKeyIncludesChannel()
 testDedupeKeyDiffersByChannel()
@@ -179,3 +238,9 @@ testBlockedMessageStillScores()
 testKeywordPointsRespectGlobalSwitch()
 testScoreThresholdProducesDecision()
 testScoreOnlyHitRecordsDisplayName()
+testDuplicateWithinWindowIsBlocked()
+testDuplicateOutsideWindowPasses()
+testSpacedTextIsNotDuplicate()
+testDuplicateWorksWhenScoringDisabled()
+testPruneRemovesStalePlayers()
+testPruneKeepsFreshEntries()

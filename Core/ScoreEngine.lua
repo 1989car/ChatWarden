@@ -38,7 +38,8 @@ function ScoreEngine.SetConfig(engine, config)
     engine.config = copyConfig(config)
 end
 
--- 归一化文本用于重复检测：去掉首尾空白、压缩连续空白、转小写
+-- 归一化文本用于重复检测：去掉首尾空白、压缩连续空白、转小写。
+-- 短窗口否决复用同一套规则，避免出现两份不一致的「什么算同一条消息」。
 local function normalizeText(text)
     if type(text) ~= "string" then
         return ""
@@ -48,6 +49,8 @@ local function normalizeText(text)
     local collapsed = string.gsub(trimmed, "%s+", " ")
     return collapsed
 end
+
+ScoreEngine.NormalizeText = normalizeText
 
 -- 同一信号重复触发时的递减加分：第 2 次 2 分，第 3 次 1 分，第 4 次起 0.5 分
 local function diminishingPoints(count)
