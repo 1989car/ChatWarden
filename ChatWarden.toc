@@ -9,4 +9,6 @@
 Core\Storage.lua
 Core\KeywordFilter.lua
 Core\ScoreEngine.lua
+Core\Policy.lua
+Core\Blacklist.lua
 ChatWarden.lua
