@@ -16,11 +16,11 @@ tests/              离线断言
 
 | 文件 | 职责 |
 | --- | --- |
-| `Core/Storage.lua` | 存档结构、默认值、读盘补全与版本号 |
+| `Core/Storage.lua` | 存档结构、默认值、读盘补全、v1→v2 迁移与版本号 |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
 | `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定 |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
-| `Core/Blacklist.lua` | 黑名单查询（精确名 + 跨 realm 前缀匹配） |
+| `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
 | `API/ChatHook.lua` | 过滤器注册/注销、载荷取值、去重、调用 Core 判定 |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
@@ -43,9 +43,11 @@ tests/              离线断言
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行
    ├─ Policy.Classify → 频道类别
    │
-   ├─ Blacklist.Contains → 命中：拦截（不看频道开关与豁免）
+   ├─ ChatHook.ResolvePlayerVerdict
+   │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
+   │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
    ├─ Policy.ShouldInspect → 不管辖则放行
-   ├─ KeywordFilter.MatchAll → 命中：拦截
+   ├─ 关键词：block 词 → 拦截；score 词 → 只计分
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │
          ├─ ChatHook.NotifyDecisions(decision)
@@ -56,6 +58,8 @@ tests/              离线断言
 ```
 
 黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
+
+关键词命中**不短路评分**：即使 `block` 词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除或降级某个词后，该玩家的历史分值仍然有效。
 
 ## 模块装配
 
@@ -74,6 +78,7 @@ tests/              离线断言
 | 目标 | 改动点 |
 | --- | --- |
 | 新增评分信号 | `Core/ScoreEngine.lua` 的 `Evaluate` 里 `addSignal`，同时把信号名加进 `SIGNAL_KINDS` 与 `API/Locale.lua` 的 `SIGNAL_NAMES`，并补 `tests/test_scoreengine.lua` 断言 |
+| 新增关键词动作 | `API/ChatHook.lua` 的 `EvaluateKeywords` 分桶逻辑、`API/SettingsPanel.lua` 的行内切换、`API/Locale.lua` 的 `ACTION_*` 文案，并补 `tests/test_chathook.lua` 断言 |
 | 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
 | 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
 | 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |
