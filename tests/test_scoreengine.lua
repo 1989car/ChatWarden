@@ -435,6 +435,25 @@ local function testVariantDiminishes()
     H.assertNear(signalsOf(third).variantContent or 0, 1, 0.0001, "第 3 次变体加 1 分")
 end
 
+local function testVariantIgnoresLongText()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 49 个汉字超过 48 字符上限，不参与变体比较
+    local long = string.rep("金", 49)
+    ScoreEngine.Evaluate(e, entry, { text = long, keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = long .. "！", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "超过 48 字符的消息不参与变体检测")
+end
+
+local function testVariantIgnoresExpiredText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 超过 10 分钟重复窗口后，原文不再作为变体候选
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1700)
+    H.assertNil(signalsOf(result).variantContent, "超出 10 分钟窗口的文本不参与变体比较")
+end
+
 local function testVariantAnchorsOnFirstText()
     local e = variantEngine()
     local entry = newEntry()
@@ -484,4 +503,6 @@ testVariantIgnoresDistantText()
 testVariantIgnoresShortText()
 testVariantIgnoresDifferenceText()
 testVariantDiminishes()
+testVariantIgnoresLongText()
+testVariantIgnoresExpiredText()
 testVariantAnchorsOnFirstText()
