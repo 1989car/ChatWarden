@@ -18,7 +18,7 @@ tests/              离线断言
 | --- | --- |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、v1→v2 迁移与版本号 |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
-| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化 |
+| `Core/ScoreEngine.lua` | 七类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
@@ -62,6 +62,8 @@ tests/              离线断言
 黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
 
 关键词命中**不短路评分**：即使 `block` 词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除或降级某个词后，该玩家的历史分值仍然有效。短窗口重复同理：命中后只把拦截原因提到最高优先级，评分照常累加。
+
+变体内容信号同样只影响评分，不改变拦截原因的优先级：`Core/ScoreEngine.lua` 在计算「重复内容」时顺带比较该玩家最近 3 条文本，命中相似度阈值就加一条 `variantContent` 信号——它不产生任何拦截原因，最终是否拦截仍由累计分值与阈值决定。
 
 ## 模块装配
 

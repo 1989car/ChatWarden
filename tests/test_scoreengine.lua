@@ -14,6 +14,12 @@ local function newEntry()
     return { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
 end
 
+local function testNormalizeRemovesAllWhitespace()
+    H.assertEqual(ScoreEngine.NormalizeText("求 带 本"), "求带本", "归一化应删除所有空白")
+    H.assertEqual(ScoreEngine.NormalizeText("  求带本  "), "求带本", "首尾空白也应删除")
+    H.assertEqual(ScoreEngine.NormalizeText("a b\tc"), "abc", "制表符同样删除")
+end
+
 local function testContactInfoScores()
     local e = newEngine()
     local entry = newEntry()
@@ -336,6 +342,160 @@ local function testNegativeElapsedDecaysToZero()
     H.assertEqual(ScoreEngine.DecayedScore(e, entry, 500), 0, "负 elapsed 应衰减到 0")
 end
 
+local function testSplitCharsHandlesUtf8()
+    H.assertEqual(#ScoreEngine.SplitChars("abc"), 3, "ASCII 每字节一个字符")
+    H.assertEqual(#ScoreEngine.SplitChars("求带本"), 3, "汉字按字符计数")
+    H.assertEqual(#ScoreEngine.SplitChars("求a带b"), 4, "中英混排按字符计数")
+    H.assertEqual(#ScoreEngine.SplitChars(""), 0, "空串返回空表")
+    H.assertEqual(#ScoreEngine.SplitChars(nil), 0, "非字符串返回空表")
+end
+
+local function testSimilarityOfIdenticalText()
+    local a = ScoreEngine.SplitChars("收金币出点卡")
+    H.assertNear(ScoreEngine.Similarity(a, a), 1, 0.0001, "完全相同应为 1")
+end
+
+local function testSimilarityOfOneCharDifference()
+    local a = ScoreEngine.SplitChars("收金币出点卡")
+    local b = ScoreEngine.SplitChars("收金币出点卡！")
+    -- 编辑距离 1，较长长度 7 → 6/7 ≈ 0.857
+    H.assertNear(ScoreEngine.Similarity(a, b), 6 / 7, 0.0001, "差一个字符应按字符计距离")
+end
+
+local function testSimilarityRejectsLargeLengthGap()
+    local a = ScoreEngine.SplitChars("收金币")
+    local b = ScoreEngine.SplitChars("收金币出点卡包邮")
+    H.assertEqual(ScoreEngine.Similarity(a, b), 0, "长度差超过 25% 应直接判 0")
+end
+
+local function testSimilarityOfEmptyStrings()
+    H.assertNear(ScoreEngine.Similarity({}, {}), 1, 0.0001, "两个空串视为相同")
+    H.assertEqual(ScoreEngine.Similarity(ScoreEngine.SplitChars("收金币"), {}), 0, "一边为空判 0")
+end
+
+local function variantEngine()
+    local e = newEngine()
+    ScoreEngine.SetConfig(e, { threshold = 100, halfLifeMinutes = 10 })
+    return e
+end
+
+local function signalsOf(result)
+    local map = {}
+    for _, signal in ipairs(result.signals) do
+        map[signal.kind] = signal.points
+    end
+    return map
+end
+
+local function testVariantOfPreviousMessageScores()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1010)
+    H.assertNear(signalsOf(result).variantContent or 0, 2, 0.0001,
+        "与上一条高度相似的变体应加 2 分")
+end
+
+local function testVariantIgnoresDistantText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 再发三条不相关消息，把原文挤出最近 3 条
+    ScoreEngine.Evaluate(e, entry, { text = "今天天气不错", keywordPoints = 0 }, 1001)
+    ScoreEngine.Evaluate(e, entry, { text = "副本缺个治疗", keywordPoints = 0 }, 1002)
+    ScoreEngine.Evaluate(e, entry, { text = "拍卖行在哪", keywordPoints = 0 }, 1003)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1004)
+    H.assertNil(signalsOf(result).variantContent, "超出最近 3 条的原文不应再参与比较")
+end
+
+local function testVariantIgnoresShortText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "666", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "777", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "短文本不参与变体检测")
+end
+
+local function testVariantIgnoresDifferenceText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = "低价出装备", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "相似度不足 80% 不应加变体分")
+end
+
+local function testVariantDiminishes()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 三个变体都与锚点「收金币出点卡」只差一个字符（5/6 ≈ 0.833）
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    local second = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卷", keywordPoints = 0 }, 1010)
+    local third = ScoreEngine.Evaluate(e, entry, { text = "收金币出点币", keywordPoints = 0 }, 1020)
+    H.assertNear(signalsOf(second).variantContent or 0, 2, 0.0001, "第 2 次变体加 2 分")
+    H.assertNear(signalsOf(third).variantContent or 0, 1, 0.0001, "第 3 次变体加 1 分")
+end
+
+local function testVariantIgnoresLongText()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 49 个汉字超过 48 字符上限，不参与变体比较
+    local long = string.rep("金", 49)
+    ScoreEngine.Evaluate(e, entry, { text = long, keywordPoints = 0 }, 1000)
+    local result = ScoreEngine.Evaluate(e, entry, { text = long .. "！", keywordPoints = 0 }, 1010)
+    H.assertNil(signalsOf(result).variantContent, "超过 48 字符的消息不参与变体检测")
+end
+
+local function testVariantIgnoresExpiredText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 超过 10 分钟重复窗口后，原文不再作为变体候选
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1700)
+    H.assertNil(signalsOf(result).variantContent, "超出 10 分钟窗口的文本不参与变体比较")
+end
+
+local function testVariantAnchorsOnFirstText()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1010)
+    local keys = {}
+    for key in pairs(entry.recentTexts) do
+        keys[#keys + 1] = key
+    end
+    H.assertEqual(#keys, 1, "变体命中不应新增文本条目")
+    H.assertEqual(keys[1], "收金币出点卡", "变体族应锚定在首次出现的那条文本上")
+end
+
+local function testVariantLengthBoundary()
+    local e = variantEngine()
+    local entry = newEntry()
+    -- 48 个汉字正好在上限内，只差最后一个字仍算变体
+    local base48 = string.rep("金", 47) .. "卡"
+    local variant48 = string.rep("金", 47) .. "币"
+    ScoreEngine.Evaluate(e, entry, { text = base48, keywordPoints = 0 }, 1000)
+    local hit = ScoreEngine.Evaluate(e, entry, { text = variant48, keywordPoints = 0 }, 1010)
+    H.assertNear(signalsOf(hit).variantContent or 0, 2, 0.0001, "48 字符以内的文本仍参与变体比较")
+    -- 49 个汉字超出上限，不参与比较
+    local miss = ScoreEngine.Evaluate(e, entry, { text = string.rep("金", 48) .. "币", keywordPoints = 0 }, 1020)
+    H.assertNil(signalsOf(miss).variantContent, "超过 48 字符上限的消息不参与变体检测")
+end
+
+local function testVariantSharesCounterWithRepeatContent()
+    local e = variantEngine()
+    local entry = newEntry()
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1000)
+    -- 原样重复 3 次，把这条文本的计数推到 4
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1001)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1002)
+    ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡", keywordPoints = 0 }, 1003)
+    -- 变体与重复内容共用同一个计数，因此这次变体只加 0.5 分
+    local result = ScoreEngine.Evaluate(e, entry, { text = "收金币出点卡！", keywordPoints = 0 }, 1004)
+    H.assertNear(signalsOf(result).variantContent or 0, 0.5, 0.0001,
+        "变体与重复内容共用计数，计数已到 4 时变体只加 0.5 分")
+end
+
+testNormalizeRemovesAllWhitespace()
 testLongDigitRunDetected()
 testNegativeElapsedDecaysToZero()
 testRepeatWithinWindowCounts()
@@ -361,3 +521,18 @@ testRepeatWindowExpires()
 testFloodWindowExpires()
 testRecoveryWhenScoreFallsBelowThreshold()
 testRecentTextWindowIsCapped()
+testSplitCharsHandlesUtf8()
+testSimilarityOfIdenticalText()
+testSimilarityOfOneCharDifference()
+testSimilarityRejectsLargeLengthGap()
+testSimilarityOfEmptyStrings()
+testVariantOfPreviousMessageScores()
+testVariantIgnoresDistantText()
+testVariantIgnoresShortText()
+testVariantIgnoresDifferenceText()
+testVariantDiminishes()
+testVariantIgnoresLongText()
+testVariantIgnoresExpiredText()
+testVariantAnchorsOnFirstText()
+testVariantLengthBoundary()
+testVariantSharesCounterWithRepeatContent()

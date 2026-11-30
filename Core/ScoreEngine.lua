@@ -12,6 +12,7 @@ ScoreEngine.SIGNAL_KINDS = {
     link = true,
     garbage = true,
     keyword = true,
+    variantContent = true,
 }
 
 local MAX_SCORE = 100
@@ -20,6 +21,10 @@ local REPEAT_WINDOW = 600          -- 10 分钟
 local FLOOD_WINDOW = 10            -- 10 秒
 local FLOOD_LIMIT = 5              -- 窗口内超过 5 条开始计分
 local REPEAT_TEXT_LIMIT = 10       -- 每个玩家最多记住 10 条最近文本
+local VARIANT_THRESHOLD = 0.8      -- 变体相似度阈值（字符级）
+local VARIANT_MIN_LENGTH = 6       -- 参与变体比较的最短字符数
+local VARIANT_MAX_LENGTH = 48      -- 参与变体比较的最长字符数
+local VARIANT_COMPARE_LIMIT = 3    -- 每次最多比较该玩家最近的几条文本
 
 local function copyConfig(config)
     local out = { threshold = 10, halfLifeMinutes = 10 }
@@ -38,15 +43,15 @@ function ScoreEngine.SetConfig(engine, config)
     engine.config = copyConfig(config)
 end
 
--- 归一化文本用于重复检测：去掉首尾空白、压缩连续空白、转小写。
+-- 归一化文本用于重复检测：删除所有空白字符、转小写。
+-- 空格与制表符都会被删除，因此仅靠插入空格无法绕过重复检测。
 -- 短窗口否决复用同一套规则，避免出现两份不一致的「什么算同一条消息」。
 local function normalizeText(text)
     if type(text) ~= "string" then
         return ""
     end
     local lowered = string.lower(text)
-    local trimmed = string.gsub(lowered, "^%s*(.-)%s*$", "%1")
-    local collapsed = string.gsub(trimmed, "%s+", " ")
+    local collapsed = string.gsub(lowered, "%s+", "")
     return collapsed
 end
 
@@ -89,17 +94,69 @@ local function detectLink(text)
     return false
 end
 
+-- UTF-8 首字节判长：>= 0xF0 四字节、>= 0xE0 三字节、>= 0xC0 两字节、其余一字节。
+local function utf8CharLen(byte)
+    if byte >= 0xF0 then return 4 end
+    if byte >= 0xE0 then return 3 end
+    if byte >= 0xC0 then return 2 end
+    return 1
+end
+
+-- 按 UTF-8 切分字符：逐段取字符，非法字节各自成一个元素。
+function ScoreEngine.SplitChars(text)
+    local out = {}
+    if type(text) ~= "string" then return out end
+    local i = 1
+    local len = #text
+    while i <= len do
+        local charLen = utf8CharLen(string.byte(text, i))
+        out[#out + 1] = string.sub(text, i, i + charLen - 1)
+        i = i + charLen
+    end
+    return out
+end
+
+-- 字符级 Levenshtein 归一化相似度：1 - 编辑距离 / 较长长度。
+-- 长度差超过 25% 直接判 0；编辑距离用两行滚动数组计算，空间 O(min)。
+function ScoreEngine.Similarity(a, b)
+    local lenA = #a
+    local lenB = #b
+    local maxLen = lenA > lenB and lenA or lenB
+    if maxLen == 0 then return 1 end
+    if math.abs(lenA - lenB) / maxLen > 0.25 then return 0 end
+    -- 令 b 是较短的一侧，滚动数组按 b 的长度开
+    if lenB > lenA then
+        a, b = b, a
+        lenA, lenB = lenB, lenA
+    end
+    local prev, cur = {}, {}
+    for j = 0, lenB do prev[j] = j end
+    for i = 1, lenA do
+        cur[0] = i
+        for j = 1, lenB do
+            local cost = 0
+            if a[i] ~= b[j] then cost = 1 end
+            local best = prev[j] + 1          -- 删除
+            local inserted = cur[j - 1] + 1   -- 插入
+            if inserted < best then best = inserted end
+            local replaced = prev[j - 1] + cost -- 替换
+            if replaced < best then best = replaced end
+            cur[j] = best
+        end
+        prev, cur = cur, prev
+    end
+    return 1 - prev[lenB] / maxLen
+end
+
 -- 统计 UTF-8 字符数（汉字按 3 字节计 1 个字符）
 local function countChars(text)
+    if type(text) ~= "string" then return 0 end
     local count = 0
     local i = 1
     local len = #text
     while i <= len do
-        local b = string.byte(text, i)
-        local charLen = 1
-        if b >= 0xF0 then charLen = 4 elseif b >= 0xE0 then charLen = 3 elseif b >= 0xC0 then charLen = 2 end
         count = count + 1
-        i = i + charLen
+        i = i + utf8CharLen(string.byte(text, i))
     end
     return count
 end
@@ -110,9 +167,7 @@ local function detectGarbage(text)
     local i = 1
     local len = #text
     while i <= len do
-        local b = string.byte(text, i)
-        local charLen = 1
-        if b >= 0xF0 then charLen = 4 elseif b >= 0xE0 then charLen = 3 elseif b >= 0xC0 then charLen = 2 end
+        local charLen = utf8CharLen(string.byte(text, i))
         local char = string.sub(text, i, i + charLen - 1)
         if char == runChar then
             runLen = runLen + 1
@@ -141,6 +196,60 @@ local function detectGarbage(text)
         end
     end
     return false
+end
+
+-- 变体检测：在该玩家最近的文本里找出与本条消息字符级最相似的一条。
+-- 命中意味着「同一条话的不同写法」，只加评分、不硬拦。
+-- 候选范围：该玩家最近 VARIANT_COMPARE_LIMIT 条文本，且仍在 10 分钟重复窗口内。
+-- 两侧文本都先归一化（删空白、转小写），因此空白与大小写差异不算「不同字」。
+local function findVariant(entry, normalized, now)
+    local chars = ScoreEngine.SplitChars(normalized)
+    local charCount = #chars
+    if charCount < VARIANT_MIN_LENGTH or charCount > VARIANT_MAX_LENGTH then
+        return nil
+    end
+
+    -- 一次遍历挑出 last 最大的几条候选，按 last 从大到小排列（不排序整个列表）
+    -- candidate.last > now 表示时钟回拨或客户端重启留下的未来时间戳，按过期处理
+    local top = {}
+    for key, candidate in pairs(entry.recentTexts) do
+        if key ~= normalized and type(candidate) == "table" and candidate.last
+            and candidate.last <= now and (now - candidate.last) <= REPEAT_WINDOW then
+            local position = #top + 1
+            for i = 1, #top do
+                if candidate.last > top[i].last then
+                    position = i
+                    break
+                end
+            end
+            if position <= VARIANT_COMPARE_LIMIT then
+                table.insert(top, position, { text = key, last = candidate.last, info = candidate })
+                if #top > VARIANT_COMPARE_LIMIT then
+                    table.remove(top)
+                end
+            end
+        end
+    end
+
+    local bestInfo = nil
+    local bestScore = 0
+    for i = 1, #top do
+        local candidateChars = ScoreEngine.SplitChars(top[i].text)
+        local candidateCount = #candidateChars
+        if candidateCount >= VARIANT_MIN_LENGTH and candidateCount <= VARIANT_MAX_LENGTH then
+            -- Similarity 内部已按「字符数差超过 25%」预筛为 0，这里不必再筛一次
+            local score = ScoreEngine.Similarity(chars, candidateChars)
+            if score > bestScore then
+                bestScore = score
+                bestInfo = top[i].info
+            end
+        end
+    end
+
+    if bestScore >= VARIANT_THRESHOLD then
+        return bestInfo
+    end
+    return nil
 end
 
 function ScoreEngine.DecayedScore(engine, entry, now)
@@ -217,7 +326,18 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
         info.count = count
         info.last = now
     else
-        entry.recentTexts[normalized] = { count = 1, last = now }
+        -- 新文本：先看它是不是已有文本的「变体」（同一条话的不同写法）。
+        -- 命中就并入被匹配文本的计数，不再单独插一条——否则每个变体都从第 2 次算起，
+        -- 递减加分永远停在 +2。变体只加评分，不改变拦截原因的优先级。
+        local variantInfo = findVariant(entry, normalized, now)
+        if variantInfo then
+            local count = variantInfo.count + 1
+            addSignal("variantContent", diminishingPoints(count))
+            variantInfo.count = count
+            variantInfo.last = now
+        else
+            entry.recentTexts[normalized] = { count = 1, last = now }
+        end
     end
 
     -- 刷屏速率：窗口内消息数超出上限后开始计分。

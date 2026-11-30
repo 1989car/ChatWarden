@@ -191,12 +191,14 @@ local function testDuplicateOutsideWindowPasses()
     H.assertNil(later, "超过 15 秒的相同消息不应被拦")
 end
 
-local function testSpacedTextIsNotDuplicate()
+local function testSpacedTextIsDuplicate()
+    -- 归一化删除所有空白后，「求 带 本」与「求带本」是同一条消息
     local db = duplicateDb()
     local settings = decisionSettings()
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求带本", 1000)
     local spaced = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1010)
-    H.assertNil(spaced, "归一化不合并空格，加空格不算重复")
+    H.assertNotNil(spaced, "仅差空白的消息应被判为重复")
+    H.assertEqual(spaced.reasonKey, "duplicate", "原因应为重复消息")
 end
 
 local function testDuplicateWorksWhenScoringDisabled()
@@ -274,7 +276,7 @@ testScoreThresholdProducesDecision()
 testScoreOnlyHitRecordsDisplayName()
 testDuplicateWithinWindowIsBlocked()
 testDuplicateOutsideWindowPasses()
-testSpacedTextIsNotDuplicate()
+testSpacedTextIsDuplicate()
 testDuplicateWorksWhenScoringDisabled()
 testPruneRemovesStalePlayers()
 testPruneKeepsFreshEntries()
