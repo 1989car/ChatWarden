@@ -74,13 +74,6 @@ local function addToWhitelist(name, guid)
     addToList("whitelist", name, guid)
 end
 
-local function addToKeywords(name)
-    local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
-    db.keywords[name] = db.keywords[name] or { type = "包含", builtin = false }
-    ns.SettingsPanel.RebuildLists()
-end
-
 -- 回调签名由 Menu.ModifyMenu 决定：callback(ownerRegion, rootDescription, contextData)
 local function modifyPlayerMenu(ownerRegion, rootDescription, contextData)
     if not rootDescription or type(contextData) ~= "table" then
@@ -100,10 +93,6 @@ local function modifyPlayerMenu(ownerRegion, rootDescription, contextData)
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_WHITELIST, function()
         addToWhitelist(name, guid)
-    end)
-
-    rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_KEYWORD, function()
-        addToKeywords(name)
     end)
 end
 

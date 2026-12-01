@@ -78,7 +78,6 @@ L.LIST_IDENTITY_NAME = "仅按名字"
 
 L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
 L.CONTEXT_ADD_WHITELIST = "加入白名单"
-L.CONTEXT_ADD_KEYWORD = "加入关键词"
 
 -- 频道种类的显示名。键与 Core/Policy.lua 的 CHANNEL_KINDS 一致，
 -- 写入过滤 tab 时把内部种类名换成中文。

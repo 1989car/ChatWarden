@@ -3,7 +3,7 @@ ChatWarden 真机验证脚本（魔兽世界：无限 / Interface 16001）
 
 本文件是独立测试脚本，不进入 ChatWarden.toc，也不是插件运行代码。
 脚本只在本地构造事件、菜单描述和临时聊天窗；不会调用 SendChatMessage，
-不会向公共频道或密语发送消息，也不会点击菜单里的“加入黑名单/加入关键词”。
+不会向公共频道或密语发送消息，也不会点击菜单里的“加入黑名单/加入白名单”。
 
 前置条件：
 1. ChatWarden 已启用，且本次修改插件后已经执行 /reload。
@@ -559,10 +559,10 @@ do
             end
             check(blacklistButtons == 1, tag .. " 应恰好追加一个“加入黑名单”按钮")
             check(whitelistButtons == 1, tag .. " 应恰好追加一个“加入白名单”按钮")
-            check(keywordButtons == 1, tag .. " 应恰好追加一个“加入关键词”按钮")
+            check(keywordButtons == 0, tag .. " 不应再追加“加入关键词”按钮")
         end
 
-        manual("分别在聊天玩家名与好友列表中右键在线、离线玩家，确认三个按钮和暴雪原有条目共存且顺序正常。")
+        manual("分别在聊天玩家名与好友列表中右键在线、离线玩家，确认两个按钮和暴雪原有条目共存且顺序正常。")
     end)
 
     -- G. 临时键保留旧值并在组末恢复；真正的 SavedVariables 落盘不能由脚本自动重载验证。
