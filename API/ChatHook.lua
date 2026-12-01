@@ -33,7 +33,13 @@ local FILTER_EVENTS = {
 local registered = false
 local seenKeys = {}
 local seenOrder = {}
+local seenHead = 1
 local SEEN_LIMIT = 200
+
+-- 频道键的上一份结果：连续消息通常来自同一个事件和频道，记住即可。
+local lastChannelEvent = nil
+local lastChannelName = nil
+local lastChannelKey = nil
 
 -- 当前时间戳。抽成函数便于测试替换。
 -- 用 epoch 秒而不是 GetTime()：updated、recentTexts.last、recentTimes 都会写进
@@ -55,22 +61,31 @@ end
 -- 去重键：同一 lineID 代表同一条消息实例。
 -- 同一条 lineID 在不同频道（channelBaseName）下是不同的消息，因此把频道身份也拼进键里，
 -- 否则综合频道与某个自定义频道里的同号消息会被误判成重复。
+-- 这里用字符串拼接而不是 string.format：热路径上每条消息都要拼一次，
+-- format 的参数解析比拼接慢一个量级。
 function ChatHook.DedupeKey(event, sender, text, lineID, now, channelBaseName)
     if lineID and lineID ~= 0 then
-        return string.format("%s:%s:%s", event, tostring(lineID), channelBaseName or "")
+        return tostring(event) .. ":" .. tostring(lineID) .. ":" .. tostring(channelBaseName or "")
     end
-    return string.format("%s:%s:%s:%s", event or "", sender or "", text or "", tostring(math.floor(now or 0)))
+    return tostring(event or "") .. ":" .. tostring(sender or "") .. ":" .. tostring(text or "")
+        .. ":" .. tostring(math.floor(now or 0))
 end
 
+-- 去重记录。seenOrder 是定长环形缓冲：写满后覆盖最旧的一条，
+-- 不用 table.remove(seenOrder, 1)——那会把整张表搬一遍，每条消息都是 O(n)。
 local function markSeen(key)
     if seenKeys[key] then
         return false
     end
     seenKeys[key] = true
-    seenOrder[#seenOrder + 1] = key
-    while #seenOrder > SEEN_LIMIT do
-        local oldest = table.remove(seenOrder, 1)
-        seenKeys[oldest] = nil
+    local evicted = seenOrder[seenHead]
+    if evicted ~= nil then
+        seenKeys[evicted] = nil
+    end
+    seenOrder[seenHead] = key
+    seenHead = seenHead + 1
+    if seenHead > SEEN_LIMIT then
+        seenHead = 1
     end
     return true
 end
@@ -188,15 +203,36 @@ end
 -- 关键词匹配：命中即拦截，返回首个命中的词名。
 -- 词表里只有「拦截」一种动作——评分完全由行为信号决定，关键词不再折算分值。
 -- settings.keywordEnabled 控制整个关键词阶段：关掉后既不拦截也不影响其它判定。
+--
+-- 匹配器按词表版本号缓存：编译一次匹配器（排序 + 逐词预处理）要几十微秒，
+-- 每条消息重编一次是纯浪费。词表内容变化时由写入方递增 db.keywordsVersion，
+-- 这里发现版本变了就重编。旧存档没有版本号 → 补一个，之后照常走缓存；
+-- 词表的写入方（设置面板、存储层归一化）都会递增版本号。
+local cachedKeywordFilter = nil
+local cachedKeywordVersion = nil
+
+local function keywordFilterFor(db)
+    local version = db.keywordsVersion
+    if version == nil then
+        version = 1
+        db.keywordsVersion = 1
+    end
+    if cachedKeywordFilter == nil or cachedKeywordVersion ~= version then
+        cachedKeywordFilter = ns.KeywordFilter.New((db and db.keywords) or {})
+        cachedKeywordVersion = version
+    end
+    return cachedKeywordFilter
+end
+
 function ChatHook.EvaluateKeywords(db, settings, text)
     settings = settings or {}
     if not settings.keywordEnabled then
         return nil
     end
 
-    local keywords = (db and db.keywords) or {}
-    local hits = ns.KeywordFilter.New(keywords):MatchAll(text or "")
-    return hits[1]
+    -- Match 只找首个命中；MatchAll(...)[1] 命中的是同一个词
+    --（两者都按词名排序后依次找），但 Match 命中即停，不用再扫后面的词。
+    return keywordFilterFor(db or {}):Match(text or "")
 end
 
 -- 玩家级判定。黑名单优先于一切；白名单只放行被明确记录的人。
@@ -206,14 +242,19 @@ function ChatHook.ResolvePlayerVerdict(db, pid, fullName)
     db = db or {}
     -- 只按名字登记的条目：同名同服才算命中
     local namePid = ns.PlayerRegistry and ns.PlayerRegistry.NameId(fullName) or nil
-    if ns.Blacklist.New(db.blacklist):Contains(pid, namePid) then
+    -- 直接查名单原始表，不再为每条消息重建一份快照。
+    if ns.Blacklist.Contains(db.blacklist, pid, namePid) then
         return "block"
     end
-    if ns.Blacklist.New(db.whitelist or {}):Contains(pid, namePid) then
+    if ns.Blacklist.Contains(db.whitelist or {}, pid, namePid) then
         return "allow"
     end
     return "inspect"
 end
+
+-- 名单字段名。模块级常量：每条消息都会走升级检查，
+-- 不必每次新建一张表。
+local LIST_FIELDS = { "blacklist", "whitelist" }
 
 -- 把「只按名字登记」的名单条目升级成 GUID 条目。
 -- 聊天里右键添加时拿不到 GUID，只能按名字记；等这个玩家再次发言拿到 GUID 后，
@@ -231,7 +272,7 @@ function ChatHook.UpgradeNameEntries(db, pid, fullName, guid)
         return 0
     end
     local upgraded = 0
-    for _, field in ipairs({ "blacklist", "whitelist" }) do
+    for _, field in ipairs(LIST_FIELDS) do
         local list = db[field]
         if type(list) == "table" and type(list[namePid]) == "table" then
             local entry = list[namePid]
@@ -346,7 +387,9 @@ local DUPLICATE_WINDOW = 15
 
 -- 返回 true 表示本次命中重复。命中时同样更新时间戳，
 -- 这样持续刷屏者每次都会被拦，而不是隔一条放行一次。
-function ChatHook.TrackDuplicate(db, senderKey, text, now)
+-- normalized 可由调用方传入：同一条消息的重复检查与评分要算同一份归一化文本，
+-- 算两遍是浪费。
+function ChatHook.TrackDuplicate(db, senderKey, text, now, normalized)
     if type(db) ~= "table" then
         return false
     end
@@ -367,7 +410,9 @@ function ChatHook.TrackDuplicate(db, senderKey, text, now)
         end
     end
 
-    local normalized = ns.ScoreEngine.NormalizeText(text)
+    if normalized == nil then
+        normalized = ns.ScoreEngine.NormalizeText(text)
+    end
     if normalized == "" then
         return false
     end
@@ -402,26 +447,49 @@ function ChatHook.PruneRecentMessages(db, now)
     return removed
 end
 
+-- 评分引擎缓存。引擎本身不保存状态，只有 config 有意义，
+-- 阈值与半衰期没变时就复用同一个实例，省掉每条消息两次建表。
+local cachedEngine = nil
+local cachedEngineThreshold = nil
+local cachedEngineHalfLife = nil
+
+local function scoringEngine(settings)
+    local threshold = settings.threshold
+    local halfLifeMinutes = settings.halfLifeMinutes
+    if cachedEngine == nil
+        or cachedEngineThreshold ~= threshold
+        or cachedEngineHalfLife ~= halfLifeMinutes then
+        cachedEngine = ns.ScoreEngine.New()
+        ns.ScoreEngine.SetConfig(cachedEngine, {
+            threshold = threshold,
+            halfLifeMinutes = halfLifeMinutes,
+        })
+        cachedEngineThreshold = threshold
+        cachedEngineHalfLife = halfLifeMinutes
+    end
+    return cachedEngine
+end
+
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词时，该玩家的历史仍然有效。
 function ChatHook.BuildDecision(db, settings, kind, pid, displayName, text, now, behavior)
-    local duplicate = ChatHook.TrackDuplicate(db, pid, text, now)
+    -- 重复检查与评分用的是同一份归一化文本，这里算一次两处用；
+    -- 小写文本也一并复用，评分里的联系方式检测不用再转一次小写。
+    local lowered, normalized = ns.ScoreEngine.PrepareText(text)
+
+    local duplicate = ChatHook.TrackDuplicate(db, pid, text, now, normalized)
 
     local blockedName = ChatHook.EvaluateKeywords(db, settings, text)
 
     local result = nil
     if settings.scoreEnabled then
-        local engine = ns.ScoreEngine.New()
-        ns.ScoreEngine.SetConfig(engine, {
-            threshold = settings.threshold,
-            halfLifeMinutes = settings.halfLifeMinutes,
-        })
+        local engine = scoringEngine(settings)
         local entry = db.scores[pid]
         if type(entry) ~= "table" then
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
         local periodic = behavior and behavior.periodic or false
-        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, periodic = periodic }, now)
+        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, periodic = periodic }, now, normalized, lowered)
         -- 评分列表的显示名只能在这里补，否则列表里会出现 GUID。
         entry.displayName = displayName
         db.scores[pid] = entry
@@ -540,8 +608,9 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     local now = ChatHook.Now()
 
     -- 登记玩家身份：名字 → GUID 的对应关系，之后可以在设置面板里按名字反查身份。
+    -- pid 已经算过了，传进去省一次重复的规范化。
     if ns.PlayerRegistry then
-        ns.PlayerRegistry.Touch(db, guid, fullName, shortName, now)
+        ns.PlayerRegistry.Touch(db, guid, fullName, shortName, now, pid)
     end
 
     -- 名单里「只按名字登记」的条目，等这个玩家的 GUID 已知后升级成 GUID 条目。
@@ -570,14 +639,25 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return
     end
 
-    local senderInfo = senderExemptions(shortName, guid)
+    -- 豁免判定只有开了「豁免好友」才用得到发送者信息；
+    -- 关掉时不做好友/公会查询（那两次 pcall 每条消息都要花时间）。
+    local senderInfo = nil
+    if settings.exemptFriends ~= false then
+        senderInfo = senderExemptions(shortName, guid)
+    end
     if not ns.Policy.ShouldInspect(kind, settings, senderInfo) then
         return
     end
 
     local behaviorNow = ChatHook.BehaviorNow()
-    -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离
-    local channelKey = event .. "|" .. tostring(arg9)
+    -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离。
+    -- 频道键在多条消息之间是同一个，记住上一次的结果省掉每条消息一次的拼接。
+    if event ~= lastChannelEvent or arg9 ~= lastChannelName then
+        lastChannelEvent = event
+        lastChannelName = arg9
+        lastChannelKey = event .. "|" .. tostring(arg9)
+    end
+    local channelKey = lastChannelKey
     local periodic = ns.Behavior.Sample(behaviorNow, pid, channelKey)
     local decision = ChatHook.BuildDecision(db, settings, kind, pid, fullName, text, now,
         { now = behaviorNow, channelKey = channelKey, periodic = periodic })

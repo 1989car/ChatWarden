@@ -204,6 +204,40 @@ function Storage.NormalizeKeywords(db)
     return migrated
 end
 
+-- 词表版本号：词表内容一变就 +1。
+-- 热路径用它判断编译好的关键词匹配器是否过期（见 API/ChatHook.lua）。
+function Storage.BumpKeywordsVersion(db)
+    if type(db) ~= "table" then
+        return
+    end
+    db.keywordsVersion = (db.keywordsVersion or 0) + 1
+end
+
+-- 名单键归一：把带首尾空白的键去掉空白。
+-- 热路径直接查名单原始表，键必须和写入时一致。
+-- 正常写入方用的都是玩家唯一键（本来就干净），这里兜住手改过的存档。
+local function normalizeListKeys(list)
+    if type(list) ~= "table" then
+        return 0
+    end
+    local changed = 0
+    local moved = {}
+    for key, value in pairs(list) do
+        if type(key) == "string" then
+            local _, _, trimmed = string.find(key, "^%s*(.-)%s*$")
+            if trimmed ~= key and trimmed ~= "" and list[trimmed] == nil and moved[trimmed] == nil then
+                moved[trimmed] = value
+                list[key] = nil
+                changed = changed + 1
+            end
+        end
+    end
+    for key, value in pairs(moved) do
+        list[key] = value
+    end
+    return changed
+end
+
 function Storage.EnsureDefaults(db)
     if type(db) ~= "table" then
         -- 入参不是表时，优先复用已有的全局存档——直接新建会覆盖用户数据。
@@ -285,6 +319,13 @@ function Storage.EnsureDefaults(db)
             }
         end
     end
+
+    -- 词表可能被上面的迁移与内置词注入改过：让热路径重编匹配器。
+    Storage.BumpKeywordsVersion(db)
+
+    -- 名单键归一：热路径直接查名单原始表，不再逐条重建快照。
+    normalizeListKeys(db.blacklist)
+    normalizeListKeys(db.whitelist)
 
     db.version = Storage.CURRENT_VERSION
 

@@ -33,30 +33,60 @@ local function isHanAt(text, pos)
     return isHanLeadByte(string.byte(text, scan))
 end
 
+-- 判断一个词名是否全是空白：等价于 name:match("^%s*$") ~= nil。
+-- Lua 5.1 的 %s 匹配空格、\t、\n、\v、\f、\r 这 6 个字节。
+local function isBlankName(name)
+    for i = 1, #name do
+        local byte = string.byte(name, i)
+        if byte ~= 32 and not (byte >= 9 and byte <= 13) then
+            return false
+        end
+    end
+    return true
+end
+
+-- 判断一个词名是否全是 ASCII 字母或数字：等价于 name:match("^[%a%d]+$") ~= nil。
+local function isAlnumName(name)
+    if name == "" then
+        return false
+    end
+    for i = 1, #name do
+        local byte = string.byte(name, i)
+        local alnum = (byte >= 0x30 and byte <= 0x39)
+            or (byte >= 0x41 and byte <= 0x5A)
+            or (byte >= 0x61 and byte <= 0x7A)
+        if not alnum then
+            return false
+        end
+    end
+    return true
+end
+
+-- 邻接字符是否会「延长」这个词。
+local function disqualifies(text, neighborPos, keywordIsAlnum)
+    local neighbor = string.byte(text, neighborPos)
+    if neighbor == nil then
+        return false
+    end
+    if isHanAt(text, neighborPos) then
+        return true
+    end
+    if keywordIsAlnum then
+        local isAlnum = (neighbor >= 0x30 and neighbor <= 0x39)
+            or (neighbor >= 0x41 and neighbor <= 0x5A)
+            or (neighbor >= 0x61 and neighbor <= 0x7A)
+        return isAlnum
+    end
+    return false
+end
+
 -- 整词判定：匹配片段的前后不能紧邻「会延长该词」的字符。
 -- 汉字邻居一律 disqualify；ASCII 字母数字邻居只在关键词本身是字母数字时才 disqualify。
 local function isWholeWord(text, startPos, endPos, keywordIsAlnum)
-    local function disqualifies(neighborPos)
-        local neighbor = string.byte(text, neighborPos)
-        if neighbor == nil then
-            return false
-        end
-        if isHanAt(text, neighborPos) then
-            return true
-        end
-        if keywordIsAlnum then
-            local isAlnum = (neighbor >= 0x30 and neighbor <= 0x39)
-                or (neighbor >= 0x41 and neighbor <= 0x5A)
-                or (neighbor >= 0x61 and neighbor <= 0x7A)
-            return isAlnum
-        end
+    if startPos > 1 and disqualifies(text, startPos - 1, keywordIsAlnum) then
         return false
     end
-
-    if startPos > 1 and disqualifies(startPos - 1) then
-        return false
-    end
-    if disqualifies(endPos + 1) then
+    if disqualifies(text, endPos + 1, keywordIsAlnum) then
         return false
     end
     return true
@@ -107,14 +137,14 @@ function KeywordFilter.New(keywords)
         for _, name in ipairs(names) do
             -- 空关键词名（或纯空白名）会让 string.find(text, "", 1, true) 恒真，
             -- 也就是每条消息都会被拦——必须跳过。
-            if name:match("^%s*$") == nil then
+            if not isBlankName(name) then
                 local entry = keywords[name]
                 self.entries[#self.entries + 1] = {
                     name = name,
                     lower = string.lower(name),
                     -- 条目不是表时按包含处理：不能索引一个非表值
                     wholeWord = type(entry) == "table" and entry.type == "整词",
-                    isAlnum = name:match("^[%a%d]+$") ~= nil,
+                    isAlnum = isAlnumName(name),
                 }
             end
         end
