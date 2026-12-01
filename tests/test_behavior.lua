@@ -174,3 +174,30 @@ testCondenseChineseRepetition()
 testCondenseKeepsTail()
 testCondenseRejectsNonRepeatingText()
 testCondenseCountsUnitsNotBytes()
+
+-- ---------- 追踪条目数量有界 ----------
+
+local function testTrackedPlayersAreBounded()
+    Behavior.Reset()
+    for i = 1, 400 do
+        Behavior.MarkAccepted(i, "玩家" .. i)
+    end
+    local counts = Behavior.TrackedCounts()
+    H.assertTrue(counts.players <= 256, "被追踪的玩家数应有上限，实际 " .. counts.players)
+    -- 最久没有活动的那个玩家应已被淘汰：对他不再有间隔历史
+    -- （若没淘汰，now=10 距他上次放行只有 9 秒，会被间隔规则命中）
+    H.assertFalse(Behavior.CheckInterval(10, "玩家1", 60),
+        "最久没活动的玩家应被淘汰，不再受间隔限制")
+end
+
+local function testTrackedSampleGroupsAreBounded()
+    Behavior.Reset()
+    for i = 1, 1200 do
+        Behavior.Sample(i, "玩家" .. i, "CHAT_MSG_CHANNEL|综合")
+    end
+    local counts = Behavior.TrackedCounts()
+    H.assertTrue(counts.groups <= 1024, "样本分组数应有上限，实际 " .. counts.groups)
+end
+
+testTrackedPlayersAreBounded()
+testTrackedSampleGroupsAreBounded()

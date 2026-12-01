@@ -7,8 +7,34 @@ local M = {}
 
 local Behavior = M
 
+-- 被追踪的条目上限：长时间挂机时，按玩家记的间隔状态与按 (玩家, 频道) 分的样本
+-- 都会无限增长。超过上限就丢掉最久没有活动的那些条目——被丢掉的人相当于
+-- 「新来的」，下次发言重新计时，不会误伤任何人。
+local MAX_TRACKED_PLAYERS = 256
+local MAX_SAMPLE_GROUPS = 1024
+
+-- 丢掉最久没有活动的一批条目，直到数量回到上限以内。
+-- newestOf 返回条目的最后活动时间。返回处理后的条目数。
+local function evictOldest(store, limit, newestOf)
+    local entries = {}
+    local count = 0
+    for key, value in pairs(store) do
+        count = count + 1
+        entries[#entries + 1] = { key = key, newest = newestOf(value) }
+    end
+    if count <= limit then
+        return count
+    end
+    table.sort(entries, function(a, b) return a.newest < b.newest end)
+    for i = 1, count - limit do
+        store[entries[i].key] = nil
+    end
+    return limit
+end
+
 -- 每个玩家最后一次被「放行」的时刻（单调浮点时钟）。
 local lastAccepted = {}
+local lastAcceptedCount = 0
 
 -- 该玩家是否触发了最小间隔。
 -- minInterval <= 0 表示关闭该规则；没有历史记录时不触发。
@@ -26,7 +52,15 @@ end
 -- 记录一次放行，作为该玩家间隔计时的起点。
 -- 被拦下的消息不应调用它：被拒绝的消息不消耗配额。
 function Behavior.MarkAccepted(now, senderKey)
+    if lastAccepted[senderKey] == nil then
+        lastAcceptedCount = lastAcceptedCount + 1
+    end
     lastAccepted[senderKey] = now
+    if lastAcceptedCount > MAX_TRACKED_PLAYERS then
+        -- 一次淘汰一批，避免每条消息都扫一遍全部条目
+        lastAcceptedCount = evictOldest(lastAccepted, MAX_TRACKED_PLAYERS * 3 / 4,
+            function(value) return value end)
+    end
 end
 
 -- 样本窗口（秒）：超过窗口的样本直接丢弃
@@ -40,6 +74,7 @@ local DEVIATION_LIMIT = 0.25
 
 -- 每个 (玩家, 频道) 的最近消息时间戳
 local samples = {}
+local sampleGroupCount = 0
 
 -- 相对偏差：|a-b| / b
 local function deviation(a, b)
@@ -57,6 +92,7 @@ function Behavior.Sample(now, senderKey, channelKey)
     if not times then
         times = {}
         samples[key] = times
+        sampleGroupCount = sampleGroupCount + 1
     end
 
     -- 丢掉窗口外的样本
@@ -73,6 +109,11 @@ function Behavior.Sample(now, senderKey, channelKey)
         table.remove(times, 1)
     end
     samples[key] = times
+
+    if sampleGroupCount > MAX_SAMPLE_GROUPS then
+        sampleGroupCount = evictOldest(samples, MAX_SAMPLE_GROUPS * 3 / 4,
+            function(list) return list[#list] or 0 end)
+    end
 
     -- 需要 5 个样本，也就是 4 个间隔
     if #times < 5 then
@@ -167,7 +208,15 @@ end
 -- 清空全部行为状态（客户端重启即自然清空；供测试与将来的手动重置使用）。
 function Behavior.Reset()
     lastAccepted = {}
+    lastAcceptedCount = 0
     samples = {}
+    sampleGroupCount = 0
+end
+
+-- 当前追踪的条目数：玩家间隔状态与 (玩家, 频道) 样本分组。
+-- 供测试断言内存占用有界。
+function Behavior.TrackedCounts()
+    return { players = lastAcceptedCount, groups = sampleGroupCount }
 end
 
 local _, addonNS = ...
