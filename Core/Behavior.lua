@@ -93,6 +93,77 @@ function Behavior.Sample(now, senderKey, channelKey)
         and deviation(d3, d4) <= DEVIATION_LIMIT
 end
 
+-- 少于这么多字符不值得压缩（压缩后的前缀与计数会吃掉收益）
+local CONDENSE_MIN_LENGTH = 30
+-- 候选周期上限：超过这个长度的重复单元不压缩（压缩后几乎不省空间）
+local CONDENSE_MAX_PERIOD = 16
+
+-- 按 UTF-8 切分字符（Core 层自带，不依赖 ScoreEngine）
+local function utf8Chars(text)
+    local chars = {}
+    local i = 1
+    local n = #text
+    while i <= n do
+        local b = string.byte(text, i)
+        local len = 1
+        if b >= 240 then
+            len = 4
+        elseif b >= 224 then
+            len = 3
+        elseif b >= 192 then
+            len = 2
+        end
+        chars[#chars + 1] = string.sub(text, i, i + len - 1)
+        i = i + len
+    end
+    return chars
+end
+
+-- 把整段重复的文本压成「重复单元 + 次数 + 尾部」。
+-- 只处理整段重复：不是整段重复的文本一律不改写。
+-- 不可压缩时返回 nil，否则返回 { head = string, count = number, tail = string }。
+function Behavior.Condense(text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    local chars = utf8Chars(text)
+    local n = #chars
+    if n < CONDENSE_MIN_LENGTH then
+        return nil
+    end
+
+    for d = 1, CONDENSE_MAX_PERIOD do
+        local k = math.floor(n / d)
+        if k < 2 then
+            break
+        end
+        local repeated = true
+        for i = d + 1, k * d do
+            if chars[i] ~= chars[i - d] then
+                repeated = false
+                break
+            end
+        end
+        if repeated then
+            local head = {}
+            for i = 1, d do
+                head[i] = chars[i]
+            end
+            local tail = {}
+            for i = k * d + 1, n do
+                tail[#tail + 1] = chars[i]
+            end
+            return {
+                head = table.concat(head),
+                count = k,
+                tail = table.concat(tail),
+            }
+        end
+    end
+
+    return nil
+end
+
 -- 清空全部行为状态（客户端重启即自然清空；供测试与将来的手动重置使用）。
 function Behavior.Reset()
     lastAccepted = {}

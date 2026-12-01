@@ -120,3 +120,57 @@ testSampleRejectsTooFast()
 testSampleDropsExpiredTimestamps()
 testSampleIsolatesChannels()
 testSampleIsolatesPlayers()
+
+-- ---------- 文本精简 ----------
+
+local function repeatText(unit, times)
+    local parts = {}
+    for i = 1, times do
+        parts[i] = unit
+    end
+    return table.concat(parts)
+end
+
+local function testCondenseRejectsShortText()
+    Behavior.Reset()
+    H.assertNil(Behavior.Condense("短短短短"), "少于 30 个字符不值得压缩")
+end
+
+local function testCondenseChineseRepetition()
+    Behavior.Reset()
+    local result = Behavior.Condense(repeatText("刷屏", 15))
+    H.assertNotNil(result, "整段重复的中文应被压缩")
+    H.assertEqual(result.head, "刷屏", "重复单元应是「刷屏」")
+    H.assertEqual(result.count, 15, "重复次数应是 15")
+    H.assertEqual(result.tail, "", "没有尾部")
+end
+
+local function testCondenseKeepsTail()
+    Behavior.Reset()
+    local result = Behavior.Condense(repeatText("abc", 10) .. "XY")
+    H.assertNotNil(result, "带尾部的重复文本应被压缩")
+    H.assertEqual(result.head, "abc", "重复单元应是 abc")
+    H.assertEqual(result.count, 10, "重复次数应是 10")
+    H.assertEqual(result.tail, "XY", "尾部应原样保留")
+end
+
+local function testCondenseRejectsNonRepeatingText()
+    Behavior.Reset()
+    -- 36 个互不相同的字符：任何周期都不可能重复，必然不改写
+    H.assertNil(Behavior.Condense("abcdefghijklmnopqrstuvwxyz0123456789"),
+        "没有整段重复的文本不应被改写")
+end
+
+local function testCondenseCountsUnitsNotBytes()
+    Behavior.Reset()
+    local text = repeatText("刷屏", 15)
+    H.assertEqual(string.len(text), 90, "前置条件：15 组「刷屏」共 30 个字、90 字节")
+    local result = Behavior.Condense(text)
+    H.assertEqual(result.count, 15, "次数应按重复单元的个数算，而不是字节数")
+end
+
+testCondenseRejectsShortText()
+testCondenseChineseRepetition()
+testCondenseKeepsTail()
+testCondenseRejectsNonRepeatingText()
+testCondenseCountsUnitsNotBytes()
