@@ -533,3 +533,25 @@ testVariantIgnoresExpiredText()
 testVariantAnchorsOnFirstText()
 testVariantLengthBoundary()
 testVariantSharesCounterWithRepeatContent()
+
+-- ---------- 周期刷屏信号 ----------
+
+local function testPeriodicSignalAddsThreePoints()
+    local engine = ScoreEngine.New()
+    ScoreEngine.SetConfig(engine, { threshold = 99, halfLifeMinutes = 30 })
+    local entry = { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
+    local result = ScoreEngine.Evaluate(engine, entry, { text = "第一条", periodic = true }, 100)
+    H.assertEqual(result.score, 3, "周期信号应加 3 分")
+    H.assertEqual(result.signals[1].kind, "periodicPattern", "信号种类应为 periodicPattern")
+end
+
+local function testWithoutPeriodicFlagNoSignal()
+    local engine = ScoreEngine.New()
+    ScoreEngine.SetConfig(engine, { threshold = 99, halfLifeMinutes = 30 })
+    local entry = { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
+    local result = ScoreEngine.Evaluate(engine, entry, { text = "第一条" }, 100)
+    H.assertEqual(result.score, 0, "没有 periodic 标记时不应加周期分")
+end
+
+testPeriodicSignalAddsThreePoints()
+testWithoutPeriodicFlagNoSignal()

@@ -24,6 +24,8 @@ L.TOGGLE_FILTERED_TAB = "启用过滤信息 tab"
 L.TOGGLE_FILTERED_TAB_TOOLTIP = "被过滤的消息全部显示在这个聊天 tab 中。"
 L.TOGGLE_EXEMPT_FRIENDS = "豁免好友与队友"
 L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP = "好友、公会成员、队伍与团队成员不参与过滤与计分。"
+L.TOGGLE_CONDENSE = "精简重复内容"
+L.TOGGLE_CONDENSE_TOOLTIP = "把整段重复的发言压缩成一行摘要。只影响公共频道与喊话。"
 
 L.SLIDER_THRESHOLD = "屏蔽阈值"
 L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"
@@ -31,11 +33,14 @@ L.SLIDER_HALF_LIFE = "半衰期（分钟）"
 L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半。越小恢复越快。"
 L.SLIDER_LOG_LIMIT = "过滤记录条数上限"
 L.SLIDER_LOG_LIMIT_TOOLTIP = "过滤信息 tab 与存档中最多保留多少条记录。"
+L.SLIDER_MIN_INTERVAL = "同玩家最小间隔"
+L.SLIDER_MIN_INTERVAL_TOOLTIP = "同一玩家两次发言的最小间隔秒数。被拦下的发言不刷新计时。0 表示关闭。"
 
 -- 滑块右侧显示的当前数值
 L.SLIDER_VALUE_THRESHOLD = "%d 分"
 L.SLIDER_VALUE_HALF_LIFE = "%d 分钟"
 L.SLIDER_VALUE_LOG_LIMIT = "%d 条"
+L.SLIDER_VALUE_MIN_INTERVAL = "%d 秒"
 
 L.CHANNEL_GENERAL = "综合频道"
 L.CHANNEL_ZONE = "其它区域频道"
@@ -90,6 +95,7 @@ L.SIGNAL_NAMES = {
     link = "链接",
     garbage = "无意义字符",
     variantContent = "变体内容",
+    periodicPattern = "周期刷屏",
 }
 
 -- 斜杠命令
@@ -112,5 +118,8 @@ L.REASON_DUPLICATE = "重复消息"
 -- 拦截原因文本，格式与设计文档 §4.6 一致
 L.REASON_KEYWORD_FMT = "关键词:%s"
 L.REASON_SCORE_FMT = "分值 %.1f ≥ %.0f"
+L.REASON_INTERVAL = "间隔过短"
+L.CONDENSE_PREFIX = "[精简] "
+L.CONDENSE_REPEAT_FMT = "%s ×%d"
 L.FILTERED_LOG_FORMAT = "[%s] [%s] %s (%s) %s"
 L.PLUGIN_ERROR = "ChatWarden 内部错误：%s"

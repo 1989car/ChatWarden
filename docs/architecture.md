@@ -18,7 +18,8 @@ tests/              离线断言
 | --- | --- |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 3`） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
-| `Core/ScoreEngine.lua` | 六类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
+| `Core/ScoreEngine.lua` | 七类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
+| `Core/Behavior.lua` | 会话级行为状态：同玩家最小间隔、节奏采样、整段重复文本精简（纯内存，不落存档） |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
@@ -48,8 +49,10 @@ tests/              离线断言
    │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
    │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
    ├─ Policy.ShouldInspect → 不管辖则放行
+   ├─ 节奏采样（Behavior.Sample，按玩家 + 频道分桶）→ 命中稳定节奏则给本条加周期分
    ├─ 短窗口重复（15 秒内同文本）→ 命中则拦截，原因「重复消息」（仍继续算分）
    ├─ 关键词：命中即拦（整词 / 包含两种匹配），不再折算分值
+   ├─ 同玩家最小间隔：距上次放行不足 N 秒 → 拦截，原因「间隔过短」
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │
          ├─ ChatHook.NotifyDecisions(decision)
@@ -57,6 +60,10 @@ tests/              离线断言
          │     └─ FilteredTab：写入聊天 tab 与存档 filteredLog
          │
          └─ 返回 true，该聊天框不显示这条消息
+
+   放行时：刷新该玩家的「上次放行时间」（间隔计时起点）；
+          开启「精简重复内容」且频道可精简时，把整段重复的文本压成一行摘要，
+          按框架契约回传 14 个参数（改写后的文本 + arg2..arg14，数量必须一致）。
 ```
 
 黑名单必须先于豁免判定：否则被豁免的玩家会逃过黑名单。返回 `true` 是 `ChatFrameUtil.AddMessageEventFilter` 约定的「不显示」语义。
@@ -64,6 +71,8 @@ tests/              离线断言
 关键词命中**不短路评分**：即使关键词已经决定拦截，`ScoreEngine.Evaluate` 仍会执行，行为信号照常累积。用户删除某个词后，该玩家的历史分值仍然有效。短窗口重复同理：命中后只把拦截原因提到最高优先级，评分照常累加。
 
 变体内容信号同样只影响评分，不改变拦截原因的优先级：`Core/ScoreEngine.lua` 在计算「重复内容」时顺带比较该玩家最近 3 条文本，命中相似度阈值就加一条 `variantContent` 信号——它不产生任何拦截原因，最终是否拦截仍由累计分值与阈值决定。
+
+行为规则由 `Core/Behavior.lua` 提供：节奏采样、同玩家最小间隔、整段重复文本精简。它的状态**只存在于内存**，客户端重启即清空，不写进存档；写进存档的只有两个设置项本身（`minIntervalSamePlayer`、`condenseEnabled`）。采样按「玩家 + 频道」分桶，间隔按玩家计时，被拦下的消息**不刷新**间隔计时——持续刷屏的人必须真的等一会儿才能继续发出去。精简只作用于公共频道与喊话，密语与私密频道不参与：队友的话有实际语义，压缩掉会让人误读。追踪的条目有上限（玩家 256、样本分组 1024），超限后淘汰最久没有活动的那些条目，避免长时间挂机后内存无限增长。
 
 ## 模块装配
 
@@ -85,4 +94,5 @@ tests/              离线断言
 | 新增关键词匹配类型 | `Core/KeywordFilter.lua` 的匹配判定（`isWholeWord`）、`Core/Storage.lua` 的词条默认 `type`、`API/ChatHook.lua` 的 `EvaluateKeywords`、`API/SettingsPanel.lua` 的词条渲染（右侧显示「匹配模式 · 拦截」）、`API/Locale.lua` 的 `ACTION_BLOCK`，并补 `tests/test_keywordfilter.lua` 断言 |
 | 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
 | 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
+| 新增行为规则 | `Core/Behavior.lua` 新增纯函数 + `API/ChatHook.lua` 的判定链接入 + `API/Locale.lua` 的文案 + `tests/test_behavior.lua` 断言 |
 | 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |

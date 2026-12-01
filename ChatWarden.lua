@@ -10,6 +10,7 @@ ns.addonName = ADDON_NAME
 ns.Storage = ns.Storage or {}
 ns.KeywordFilter = ns.KeywordFilter or {}
 ns.ScoreEngine = ns.ScoreEngine or {}
+ns.Behavior = ns.Behavior or {}
 ns.Policy = ns.Policy or {}
 ns.Blacklist = ns.Blacklist or {}
 

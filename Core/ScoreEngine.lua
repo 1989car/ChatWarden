@@ -12,6 +12,7 @@ ScoreEngine.SIGNAL_KINDS = {
     link = true,
     garbage = true,
     variantContent = true,
+    periodicPattern = true,
 }
 
 local MAX_SCORE = 100
@@ -355,6 +356,12 @@ function ScoreEngine.Evaluate(engine, entry, message, now)
 
     if detectGarbage(text) then
         addSignal("garbage", 2)
+    end
+
+    -- 节奏型重复：行为层判定出「节奏稳定」时加固定分。
+    -- 固定分而非递减：每一次命中都是一条独立的新消息，不是同一现象的重复计数。
+    if type(message) == "table" and message.periodic then
+        addSignal("periodicPattern", 3)
     end
 
     -- 4) 单条消息合计封顶 5 分。

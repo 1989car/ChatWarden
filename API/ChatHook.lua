@@ -43,6 +43,15 @@ function ChatHook.Now()
     return time()
 end
 
+-- 行为计时用的单调时钟。GetTime() 是客户端启动以来的秒数，
+-- 不会被系统时间回拨影响；取不到时退回 time()。
+function ChatHook.BehaviorNow()
+    if type(GetTime) == "function" then
+        return GetTime()
+    end
+    return time()
+end
+
 -- 去重键：同一 lineID 代表同一条消息实例。
 -- 同一条 lineID 在不同频道（channelBaseName）下是不同的消息，因此把频道身份也拼进键里，
 -- 否则综合频道与某个自定义频道里的同号消息会被误判成重复。
@@ -246,7 +255,7 @@ end
 
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词时，该玩家的历史仍然有效。
-function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
+function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now, behavior)
     local duplicate = ChatHook.TrackDuplicate(db, senderKey, text, now)
 
     local blockedName = ChatHook.EvaluateKeywords(db, settings, text)
@@ -262,7 +271,8 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
         if type(entry) ~= "table" then
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
-        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text }, now)
+        local periodic = behavior and behavior.periodic or false
+        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, periodic = periodic }, now)
         -- 评分列表的显示名只能在这里补，否则列表里会出现小写完整名。
         entry.displayName = displayName
         db.scores[senderKey] = entry
@@ -282,12 +292,53 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
             string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score)
     end
 
+    -- 同玩家最小间隔：比分值更容易解释「为什么这条被拦」。
+    -- behavior 为 nil 时行为规则整体不启用（既有调用方与离线测试不受影响）。
+    if behavior and behavior.now and settings.minIntervalSamePlayer
+        and settings.minIntervalSamePlayer > 0
+        and ns.Behavior.CheckInterval(behavior.now, senderKey, settings.minIntervalSamePlayer) then
+        return makeDecision(kind, senderKey, displayName, text,
+            ns.Locale.REASON_INTERVAL, "interval", score)
+    end
+
     if result and result.blocked then
         return makeDecision(kind, senderKey, displayName, text,
             string.format(ns.Locale.REASON_SCORE_FMT, result.score, settings.threshold), "score", score)
     end
 
     return nil
+end
+
+-- 组装过滤器回传用的 14 个参数：第 1 个是（可能改写过的）文本，
+-- 其余 13 个是 arg2..arg14 的原样回传。
+-- 返回 nil 表示不改写——框架收到 nil 的第二个返回值时会跳过参数替换
+-- （见 Blizzard_ChatFrameBase/Shared/ChatFrameFilters.lua:165-167）。
+function ChatHook.BuildTransformedArgs(kind, args, condenseEnabled)
+    if not condenseEnabled then
+        return nil
+    end
+    if type(args) ~= "table" or args[1] == nil then
+        return nil
+    end
+    if not ns.Policy.CanCondense(kind) then
+        return nil
+    end
+    local condensed = ns.Behavior.Condense(args[1])
+    if not condensed then
+        return nil
+    end
+    local text = ns.Locale.CONDENSE_PREFIX
+        .. string.format(ns.Locale.CONDENSE_REPEAT_FMT, condensed.head, condensed.count)
+        .. condensed.tail
+    -- 压缩后不比原文短就不改写：改写没有收益，反而让人多读一遍
+    if string.len(text) >= string.len(args[1]) then
+        return nil
+    end
+    local out = { text }
+    for i = 2, 14 do
+        out[i] = args[i]
+    end
+    return out
 end
 
 -- 判定回调可以有多个监听者（过滤信息 tab、评分持久化都要收到），
@@ -311,7 +362,7 @@ function ChatHook.IsEnabled()
     return registered
 end
 
-local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12)
+local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
     local db = ns.Storage.GetDB()
     -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
     -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
@@ -360,10 +411,31 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return
     end
 
-    local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
+    local behaviorNow = ChatHook.BehaviorNow()
+    -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离
+    local channelKey = event .. "|" .. tostring(arg9)
+    local periodic = ns.Behavior.Sample(behaviorNow, senderKey, channelKey)
+    local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now,
+        { now = behaviorNow, channelKey = channelKey, periodic = periodic })
     if decision then
         ChatHook.NotifyDecisions(decision)
         return true
+    end
+
+    -- 放行：刷新「上次放行时间」，作为间隔计时的起点。
+    -- 被拦下的消息走不到这里，所以被拒绝的消息不消耗配额。
+    ns.Behavior.MarkAccepted(behaviorNow, senderKey)
+
+    -- 显示层改写：默认关闭；开启时把整段重复的内容压成一行摘要。
+    -- 回传 14 个参数（改写后的文本 + arg2..arg14），数量必须与原消息一致，
+    -- 否则 arg13 / arg14 会丢失（战网密语玩家链接会退化成纯文本）。
+    local transformed = ChatHook.BuildTransformedArgs(kind,
+        { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
+        settings.condenseEnabled)
+    if transformed then
+        -- unpack 的上界必须写死 14：args 里可能含 nil（普通玩家的 arg13 就是 nil），
+        -- 用 #out 取长度会被 nil 截断，导致参数个数不对。
+        return false, unpack(transformed, 1, 14)
     end
 end
 

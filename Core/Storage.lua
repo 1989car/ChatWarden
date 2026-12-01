@@ -69,6 +69,8 @@ local DEFAULT_SETTINGS = {
     halfLifeMinutes = 30,
     exemptFriends = true,
     logLimit = 200,
+    minIntervalSamePlayer = 3,
+    condenseEnabled = false,
     channels = DEFAULT_CHANNEL_FLAGS,
 }
 
