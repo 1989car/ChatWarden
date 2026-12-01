@@ -68,3 +68,4 @@ New-Item -ItemType Junction `
 - [设置项说明](docs/settings.md)
 - [开发与测试](docs/development.md)
 - [游戏内手工验证清单](docs/verification-checklist.md)
+- [与 Acamar 的对比](docs/comparison-acamar.md)
