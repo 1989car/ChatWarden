@@ -2,7 +2,7 @@
 -- 纯逻辑：时间由调用方传入，不读时钟、不读存档、不调用游戏 API，
 -- 因此可以像 Core/ScoreEngine.lua 一样离线跑断言。
 -- 状态只存在于内存（会话级），不写存档——
--- 理由见 docs/superpowers/specs/2026-12-01-interval-periodic-condense-design.md 第 4 节。
+-- 理由：跨会话累积的行为节奏没有参考价值，写进存档只会污染存档形态。
 local M = {}
 
 local Behavior = M
