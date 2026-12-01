@@ -8,6 +8,7 @@ local TEST_FILES = {
     "tests.test_storage",
     "tests.test_keywordfilter",
     "tests.test_scoreengine",
+    "tests.test_behavior",
     "tests.test_policy",
     "tests.test_blacklist",
     "tests.test_chathook",
