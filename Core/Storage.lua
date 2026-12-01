@@ -3,11 +3,15 @@
 -- 迁移不按版本号门控，而是靠两个幂等的归一化函数（每次 EnsureDefaults 都跑）：
 -- 版本号门控会漏掉「已经写着新版本号却仍是旧形态」的存档——
 -- 上一轮线上崩溃（attempt to compare string with number）就是这么来的。
+--
+-- 玩家键值从「小写名字」换成 GUID 的那次迁移不在这里：
+-- 新旧键的形态由 Core/PlayerRegistry.lua 定义，迁移也在那里做
+-- （PlayerRegistry.NormalizeIdentity），本文件只负责把新字段补齐。
 local M = {}
 
 local Storage = M
 
-Storage.CURRENT_VERSION = 3
+Storage.CURRENT_VERSION = 4
 
 -- 内置词只收「几乎只出现在广告里」的词：命中即拦截。
 -- 交易/组队频道的日常词（招募、出售、带本…）曾是计分词，新模型里已不再是关键词，
@@ -257,6 +261,13 @@ function Storage.EnsureDefaults(db)
     end
     if type(db.filteredLog) ~= "table" then
         db.filteredLog = {}
+    end
+    -- 玩家身份登记表：GUID ↔ 名字的对应关系，供按名字反查身份与改名跟随使用。
+    if type(db.players) ~= "table" then
+        db.players = {}
+    end
+    if type(db.playerNames) ~= "table" then
+        db.playerNames = {}
     end
 
     -- 旧版数组形态的关键词要先折成按词名索引：

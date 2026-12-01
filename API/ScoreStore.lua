@@ -50,6 +50,18 @@ function ScoreStore.PruneExpired(current, now, halfLifeMinutes)
     return pruned
 end
 
+-- 显示名：优先用判定时记下的完整名；没有就回玩家登记表查。
+-- 键是 GUID，直接显示没有意义——列表里要看到的是玩家名。
+local function displayNameOf(current, key)
+    if type(current) == "table" and ns.PlayerRegistry then
+        local record = ns.PlayerRegistry.Get(current, key)
+        if record and record.fullName then
+            return record.fullName
+        end
+    end
+    return key
+end
+
 -- 按当前（衰减后）分值降序返回可见列表，不改动存档。
 function ScoreStore.GetVisibleList(current, now)
     local result = {}
@@ -64,7 +76,7 @@ function ScoreStore.GetVisibleList(current, now)
         if score >= PRUNE_THRESHOLD then
             result[#result + 1] = {
                 key = key,
-                name = entry.displayName or key,
+                name = entry.displayName or displayNameOf(current, key),
                 score = score,
                 reasons = entry.reasons or {},
             }

@@ -8,6 +8,7 @@ ns.KeywordFilter = H.loadModule("Core/KeywordFilter.lua")
 ns.ScoreEngine = H.loadModule("Core/ScoreEngine.lua")
 ns.Behavior = H.loadModule("Core/Behavior.lua")
 ns.Blacklist = H.loadModule("Core/Blacklist.lua")
+ns.PlayerRegistry = H.loadModule("Core/PlayerRegistry.lua")
 ns.Policy = H.loadModule("Core/Policy.lua")
 ns.Locale = {
     REASON_KEYWORD_FMT = "关键词:%s",
@@ -79,26 +80,74 @@ end
 
 -- ---------- 黑名单 / 白名单 ----------
 
+local GUID_A = "Player-1234-0000AAAA"
+local GUID_B = "Player-1234-0000BBBB"
+local GUID_C = "Player-1234-0000CCCC"
+
 local function testResolvePlayerVerdictOrdersLists()
     local db = {
-        blacklist = { ["张三-甲"] = { name = "张三" } },
+        blacklist = { [GUID_A] = { name = "张三", fullName = "张三-甲", guid = GUID_A } },
         whitelist = {
-            ["李四-甲"] = { name = "李四" },
-            ["张三-甲"] = { name = "张三" },
+            [GUID_B] = { name = "李四", fullName = "李四-甲", guid = GUID_B },
+            [GUID_A] = { name = "张三", fullName = "张三-甲", guid = GUID_A },
         },
     }
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "张三-甲"), "block", "黑名单优先于白名单")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "李四-甲"), "allow", "白名单命中应放行")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "王五-甲"), "inspect", "都不命中应继续检查")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "张三-甲"), "block", "黑名单优先于白名单")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_B, "李四-甲"), "allow", "白名单命中应放行")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_C, "王五-甲"), "inspect", "都不命中应继续检查")
 end
 
-local function testWhitelistExactOnlyAcrossRealm()
-    -- 白名单只填角色名时不能放行带 realm 的同名玩家：
-    -- 这条是「白名单退化成跨服放行」的唯一回归护栏，删掉 exactOnly 必须让它变红。
-    local db = { blacklist = {}, whitelist = { ["张三"] = { name = "张三" } } }
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "张三-凤凰之神"), "inspect",
-        "白名单只填角色名时不应放行带 realm 的发送者")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "张三"), "allow", "完全相同的键应放行")
+local function testNameEntryDoesNotCrossRealm()
+    -- 名单只认精确身份：只按名字登记的条目不跨 realm 通配。
+    -- 「张三」与「张三-凤凰之神」是两个人，放行前者不该放行后者。
+    local db = { blacklist = {}, whitelist = { ["name:张三"] = { name = "张三" } } }
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "name:张三-凤凰之神", "张三-凤凰之神"), "inspect",
+        "只按名字登记的白名单不应放行别的 realm")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "name:张三", "张三"), "allow",
+        "完全相同的名字键应放行")
+end
+
+local function testGuidEntryMatchesAfterRename()
+    -- GUID 键认的是身份：玩家改名后仍然是名单里那个人。
+    local db = { blacklist = { [GUID_A] = { name = "张三", fullName = "张三-甲", guid = GUID_A } } }
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "李四-甲"), "block",
+        "改名后仍应命中黑名单")
+end
+
+local function testUpgradeNameEntriesConvertsToGuid()
+    -- 右键添加时拿不到 GUID，只能按名字记；等这个玩家的 GUID 已知，
+    -- 条目要升级成 GUID 键——之后他改名也不会脱身。
+    local db = {
+        blacklist = { ["name:张三-甲"] = { name = "张三-甲", addedAt = 1 } },
+        whitelist = {},
+    }
+    local upgraded = ChatHook.UpgradeNameEntries(db, GUID_A, "张三-甲", GUID_A)
+    H.assertEqual(upgraded, 1, "应升级一条条目")
+    H.assertTrue(db.blacklist["name:张三-甲"] == nil, "旧的名字条目应被移除")
+    H.assertNotNil(db.blacklist[GUID_A], "应生成 GUID 条目")
+    H.assertEqual(db.blacklist[GUID_A].guid, GUID_A, "条目应记录 GUID")
+    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "张三-甲"), "block",
+        "升级后按身份命中")
+end
+
+local function testMigrateLegacyScoresMergesOldNameKey()
+    -- 旧版评分记录按「小写完整名」索引。换成 GUID 键后，
+    -- 同一个人的历史分值要并到 GUID 键上，不能从头计分。
+    local db = {
+        scores = {
+            ["张三-甲"] = { score = 8, updated = 1000, recentTexts = {}, recentTimes = {},
+                reasons = { link = true } },
+        },
+        players = {},
+        playerNames = {},
+    }
+    ns.PlayerRegistry.Touch(db, GUID_A, "张三-甲", "张三", 1000)
+    local merged = ChatHook.MigrateLegacyScores(db, GUID_A, "张三-甲", 1000, 30)
+    H.assertEqual(merged, 1, "应合并一条旧记录")
+    H.assertTrue(db.scores["张三-甲"] == nil, "旧键应被移除")
+    H.assertNotNil(db.scores[GUID_A], "历史分值应并到 GUID 键")
+    H.assertTrue(db.scores[GUID_A].score >= 8, "合并后的分值不应低于原分值")
+    H.assertTrue(db.scores[GUID_A].reasons.link, "触发原因应一并合并")
 end
 
 -- ---------- 判定构造 ----------
@@ -257,7 +306,10 @@ testDedupeKeyDiffersByLineID()
 testEvaluateKeywordsReturnsFirstHit()
 testKeywordsDisabledBlocksNothing()
 testResolvePlayerVerdictOrdersLists()
-testWhitelistExactOnlyAcrossRealm()
+testNameEntryDoesNotCrossRealm()
+testGuidEntryMatchesAfterRename()
+testUpgradeNameEntriesConvertsToGuid()
+testMigrateLegacyScoresMergesOldNameKey()
 testBlockedMessageDoesNotScore()
 testKeywordDisabledProducesNoDecision()
 testScoreThresholdProducesDecision()

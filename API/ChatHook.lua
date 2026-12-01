@@ -75,10 +75,28 @@ local function markSeen(key)
     return true
 end
 
--- 读取与规范化玩家名。载荷里是带 realm 的完整名。
-local function normalizeSender(rawName)
+-- 载荷里的 GUID 在聊天锁定期间可能是机密值，对它做任何字符串操作都可能报错。
+-- 先确认可访问再用；取不到就按「没有身份」处理，退回名字键。
+local function accessibleGuid(guid)
+    if type(guid) ~= "string" then
+        return nil
+    end
+    if canaccessvalue and not canaccessvalue(guid) then
+        return nil
+    end
+    if guid == "" then
+        return nil
+    end
+    return guid
+end
+
+-- 读取并规范化发送者信息。
+-- 载荷 arg2 是带 realm 的完整名，arg12 是发送者 GUID。
+-- 返回三个值：玩家唯一键（pid）、完整名（显示用，跨服玩家带 realm 后缀）、短名（去掉 realm）。
+-- 内部一律用 pid 做键，前台一律用完整名显示——这样同名不同服的玩家在列表里分得开。
+local function normalizeSender(rawName, guid)
     if type(rawName) ~= "string" or rawName == "" then
-        return nil, nil
+        return nil, nil, nil
     end
     local shortName = rawName
     if Ambiguate then
@@ -89,7 +107,11 @@ local function normalizeSender(rawName)
             shortName = string.sub(shortName, 1, dash - 1)
         end
     end
-    return string.lower(rawName), shortName
+    local pid = ns.PlayerRegistry and ns.PlayerRegistry.PlayerId(accessibleGuid(guid), rawName) or nil
+    if not pid then
+        return nil, nil, nil
+    end
+    return pid, rawName, shortName
 end
 
 -- 队伍 / 团队成员判定。UnitInParty / UnitInRaid 接受的是 unitToken（"party1"、"raid3"），
@@ -150,13 +172,13 @@ local function channelContext(zoneChannelID, channelBaseName)
     return context
 end
 
-local function makeDecision(kind, senderKey, displayName, text, reason, reasonKey, score)
+local function makeDecision(kind, pid, displayName, text, reason, reasonKey, score)
     return {
         blocked = true,
         reason = reason,
         reasonKey = reasonKey,
-        senderKey = senderKey,   -- 小写完整名，评分记录与设置面板用它索引
-        sender = displayName,    -- 去掉 realm 后缀的显示名
+        senderKey = pid,      -- 玩家唯一键（GUID），评分记录与设置面板用它索引
+        sender = displayName, -- 完整名（含 realm），前台显示用
         text = text,
         kind = kind,
         score = score,
@@ -177,17 +199,144 @@ function ChatHook.EvaluateKeywords(db, settings, text)
     return hits[1]
 end
 
--- 玩家级判定。黑名单优先于一切；白名单只做精确匹配，
--- 绝不按前缀扩展——否则「加白张三」会放行所有服的张三。
-function ChatHook.ResolvePlayerVerdict(db, senderKey)
+-- 玩家级判定。黑名单优先于一切；白名单只放行被明确记录的人。
+-- 两个名单都是「精确身份」语义：GUID 键命中即命中（改名也不影响），
+-- 名字键只在同名同服时命中——旧版「只填角色名就跨服通配」的语义已取消。
+function ChatHook.ResolvePlayerVerdict(db, pid, fullName)
     db = db or {}
-    if ns.Blacklist.New(db.blacklist):Contains(senderKey) then
+    -- 只按名字登记的条目：同名同服才算命中
+    local namePid = ns.PlayerRegistry and ns.PlayerRegistry.NameId(fullName) or nil
+    if ns.Blacklist.New(db.blacklist):Contains(pid, namePid) then
         return "block"
     end
-    if ns.Blacklist.New(db.whitelist or {}, { exactOnly = true }):Contains(senderKey) then
+    if ns.Blacklist.New(db.whitelist or {}):Contains(pid, namePid) then
         return "allow"
     end
     return "inspect"
+end
+
+-- 把「只按名字登记」的名单条目升级成 GUID 条目。
+-- 聊天里右键添加时拿不到 GUID，只能按名字记；等这个玩家再次发言拿到 GUID 后，
+-- 把条目换成 GUID 键——之后他改名也不会从名单里脱身。
+-- 返回升级的条目数。
+function ChatHook.UpgradeNameEntries(db, pid, fullName, guid)
+    if type(db) ~= "table" or type(guid) ~= "string" or guid == "" then
+        return 0
+    end
+    if not ns.PlayerRegistry then
+        return 0
+    end
+    local namePid = ns.PlayerRegistry.NameId(fullName)
+    if not namePid then
+        return 0
+    end
+    local upgraded = 0
+    for _, field in ipairs({ "blacklist", "whitelist" }) do
+        local list = db[field]
+        if type(list) == "table" and type(list[namePid]) == "table" then
+            local entry = list[namePid]
+            if list[pid] == nil then
+                list[pid] = {
+                    name = entry.fullName or entry.name or fullName,
+                    fullName = entry.fullName or fullName,
+                    guid = guid,
+                    addedAt = entry.addedAt,
+                }
+            end
+            list[namePid] = nil
+            upgraded = upgraded + 1
+        end
+    end
+    return upgraded
+end
+
+-- 合并两条评分记录：分值先各自衰减到当前时刻再相加，
+-- 文本计数取并集（同一文本保留较大的计数与较新的时间戳），信号原因取并集。
+local function mergeScoreEntries(engine, target, source, now)
+    local targetScore = ns.ScoreEngine.DecayedScore(engine, target, now)
+    local sourceScore = ns.ScoreEngine.DecayedScore(engine, source, now)
+    target.score = targetScore + sourceScore
+    target.updated = now
+
+    if type(target.recentTexts) ~= "table" then
+        target.recentTexts = {}
+    end
+    for key, info in pairs(source.recentTexts or {}) do
+        local existing = target.recentTexts[key]
+        if type(info) == "table" then
+            if type(existing) == "table" then
+                existing.count = math.max(existing.count or 0, info.count or 0)
+                existing.last = math.max(existing.last or 0, info.last or 0)
+            else
+                target.recentTexts[key] = { count = info.count or 0, last = info.last or 0 }
+            end
+        elseif existing == nil then
+            -- 旧版存档里 recentTexts 可能是扁平的 { [文本] = 次数 }，原样搬过去，
+            -- 下次 Evaluate 会把它归一化。
+            target.recentTexts[key] = info
+        end
+    end
+
+    if type(target.recentTimes) ~= "table" then
+        target.recentTimes = {}
+    end
+    for _, stamp in ipairs(source.recentTimes or {}) do
+        target.recentTimes[#target.recentTimes + 1] = stamp
+    end
+
+    if type(target.reasons) ~= "table" then
+        target.reasons = {}
+    end
+    for kind, hit in pairs(source.reasons or {}) do
+        target.reasons[kind] = hit
+    end
+    return target
+end
+
+-- 旧版评分记录按「小写完整名」索引。换成 GUID 键之后，同一个人的历史分值会留在旧键上
+-- （改名更是直接断掉关联）。这里把该玩家用过的名字键合并到 GUID 键上。
+-- 返回合并掉的记录数。
+function ChatHook.MigrateLegacyScores(db, pid, fullName, now, halfLifeMinutes)
+    if type(db) ~= "table" or type(db.scores) ~= "table" then
+        return 0
+    end
+    if not ns.PlayerRegistry then
+        return 0
+    end
+    local legacyKeys = ns.PlayerRegistry.LegacyScoreKeys(db, pid, fullName)
+    if #legacyKeys == 0 then
+        return 0
+    end
+    -- 先确认真的有待合并的旧记录，再建评分引擎：这条路径每条消息都会走到。
+    local pending = {}
+    for _, legacyKey in ipairs(legacyKeys) do
+        if legacyKey ~= pid and type(db.scores[legacyKey]) == "table" then
+            pending[#pending + 1] = legacyKey
+        end
+    end
+    if #pending == 0 then
+        return 0
+    end
+    local engine = ns.ScoreEngine.New()
+    ns.ScoreEngine.SetConfig(engine, {
+        threshold = 0,
+        halfLifeMinutes = halfLifeMinutes or 30,
+    })
+    local merged = 0
+    for _, legacyKey in ipairs(pending) do
+        local legacy = db.scores[legacyKey]
+        if type(legacy) == "table" then
+            local target = db.scores[pid]
+            if type(target) ~= "table" then
+                target = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
+            end
+            mergeScoreEntries(engine, target, legacy, now)
+            db.scores[pid] = target
+            db.scores[legacyKey] = nil
+            merged = merged + 1
+        end
+    end
+    return merged
 end
 
 -- 短窗口重复否决：同一玩家在 15 秒内发两条归一化后完全相同的消息，第 2 条直接拦。
@@ -255,8 +404,8 @@ end
 
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词时，该玩家的历史仍然有效。
-function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now, behavior)
-    local duplicate = ChatHook.TrackDuplicate(db, senderKey, text, now)
+function ChatHook.BuildDecision(db, settings, kind, pid, displayName, text, now, behavior)
+    local duplicate = ChatHook.TrackDuplicate(db, pid, text, now)
 
     local blockedName = ChatHook.EvaluateKeywords(db, settings, text)
 
@@ -267,28 +416,28 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
             threshold = settings.threshold,
             halfLifeMinutes = settings.halfLifeMinutes,
         })
-        local entry = db.scores[senderKey]
+        local entry = db.scores[pid]
         if type(entry) ~= "table" then
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
         local periodic = behavior and behavior.periodic or false
         result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, periodic = periodic }, now)
-        -- 评分列表的显示名只能在这里补，否则列表里会出现小写完整名。
+        -- 评分列表的显示名只能在这里补，否则列表里会出现 GUID。
         entry.displayName = displayName
-        db.scores[senderKey] = entry
+        db.scores[pid] = entry
     end
 
     local score = result and result.score or 0
 
     -- 重复消息比关键词更具体，优先作为拦截原因
     if duplicate then
-        return makeDecision(kind, senderKey, displayName, text,
+        return makeDecision(kind, pid, displayName, text,
             ns.Locale.REASON_DUPLICATE, "duplicate", score)
     end
 
     -- 关键词原因对用户更可解释，优先于分值
     if blockedName then
-        return makeDecision(kind, senderKey, displayName, text,
+        return makeDecision(kind, pid, displayName, text,
             string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score)
     end
 
@@ -296,13 +445,13 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
     -- behavior 为 nil 时行为规则整体不启用（既有调用方与离线测试不受影响）。
     if behavior and behavior.now and settings.minIntervalSamePlayer
         and settings.minIntervalSamePlayer > 0
-        and ns.Behavior.CheckInterval(behavior.now, senderKey, settings.minIntervalSamePlayer) then
-        return makeDecision(kind, senderKey, displayName, text,
+        and ns.Behavior.CheckInterval(behavior.now, pid, settings.minIntervalSamePlayer) then
+        return makeDecision(kind, pid, displayName, text,
             ns.Locale.REASON_INTERVAL, "interval", score)
     end
 
     if result and result.blocked then
-        return makeDecision(kind, senderKey, displayName, text,
+        return makeDecision(kind, pid, displayName, text,
             string.format(ns.Locale.REASON_SCORE_FMT, result.score, settings.threshold), "score", score)
     end
 
@@ -380,13 +529,28 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     end
 
     local text = arg1
-    local senderKey, displayName = normalizeSender(arg2)
-    if not senderKey then
+    -- arg2 是完整名（跨服带 realm），arg12 是发送者 GUID。
+    -- 内部键用 pid（GUID 优先），显示用完整名。
+    local guid = accessibleGuid(arg12)
+    local pid, fullName, shortName = normalizeSender(arg2, guid)
+    if not pid then
         return
     end
 
     local now = ChatHook.Now()
-    local key = ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9)
+
+    -- 登记玩家身份：名字 → GUID 的对应关系，之后可以在设置面板里按名字反查身份。
+    if ns.PlayerRegistry then
+        ns.PlayerRegistry.Touch(db, guid, fullName, shortName, now)
+    end
+
+    -- 名单里「只按名字登记」的条目，等这个玩家的 GUID 已知后升级成 GUID 条目。
+    ChatHook.UpgradeNameEntries(db, pid, fullName, guid)
+
+    -- 旧版评分记录按小写完整名索引，这里并到 GUID 键上（改名也不丢历史分值）。
+    ChatHook.MigrateLegacyScores(db, pid, fullName, now, settings.halfLifeMinutes)
+
+    local key = ChatHook.DedupeKey(event, pid, text, arg11, now, arg9)
     if not markSeen(key) then
         return
     end
@@ -396,9 +560,9 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     -- 黑名单优先于一切：设计 §3.2 第 7 步要求它先于豁免判定，
     -- 否则被豁免的玩家（好友 / 队伍成员 / 已关闭的频道）会逃过黑名单。
     -- 白名单紧随其后、先于频道开关与豁免，语义是「这个玩家永远不拦」。
-    local verdict = ChatHook.ResolvePlayerVerdict(db, senderKey)
+    local verdict = ChatHook.ResolvePlayerVerdict(db, pid, fullName)
     if verdict == "block" then
-        ChatHook.NotifyDecisions(makeDecision(kind, senderKey, displayName, text,
+        ChatHook.NotifyDecisions(makeDecision(kind, pid, fullName, text,
             ns.Locale.REASON_BLACKLIST, "blacklist", 0))
         return true
     end
@@ -406,7 +570,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return
     end
 
-    local senderInfo = senderExemptions(displayName, arg12)
+    local senderInfo = senderExemptions(shortName, guid)
     if not ns.Policy.ShouldInspect(kind, settings, senderInfo) then
         return
     end
@@ -414,8 +578,8 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     local behaviorNow = ChatHook.BehaviorNow()
     -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离
     local channelKey = event .. "|" .. tostring(arg9)
-    local periodic = ns.Behavior.Sample(behaviorNow, senderKey, channelKey)
-    local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now,
+    local periodic = ns.Behavior.Sample(behaviorNow, pid, channelKey)
+    local decision = ChatHook.BuildDecision(db, settings, kind, pid, fullName, text, now,
         { now = behaviorNow, channelKey = channelKey, periodic = periodic })
     if decision then
         ChatHook.NotifyDecisions(decision)
@@ -424,7 +588,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
 
     -- 放行：刷新「上次放行时间」，作为间隔计时的起点。
     -- 被拦下的消息走不到这里，所以被拒绝的消息不消耗配额。
-    ns.Behavior.MarkAccepted(behaviorNow, senderKey)
+    ns.Behavior.MarkAccepted(behaviorNow, pid)
 
     -- 显示层改写：默认关闭；开启时把整段重复的内容压成一行摘要。
     -- 回传 14 个参数（改写后的文本 + arg2..arg14），数量必须与原消息一致，

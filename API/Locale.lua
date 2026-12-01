@@ -56,8 +56,11 @@ L.BUTTON_CLEAR = "清空"
 L.BUTTON_RESET_SCORES = "清空评分记录"
 L.BUTTON_BLACKLIST = "黑名单"
 L.INPUT_PLACEHOLDER_KEYWORD = "输入关键词后回车添加"
-L.INPUT_PLACEHOLDER_PLAYER = "输入玩家名后回车添加"
-L.INPUT_WHITELIST_HINT = "填 名字-服务器，精确匹配"
+L.INPUT_PLACEHOLDER_PLAYER = "输入玩家名后回车添加（需先见过该玩家）"
+L.INPUT_WHITELIST_HINT = "输入玩家名后回车添加（同名跨服需补服务器名）"
+-- 名单只按精确身份命中：定位不到具体角色、或同名跨服无法区分时，明确告诉用户怎么办
+L.INPUT_PLAYER_UNRESOLVED = "定位不到该玩家：先等他在聊天里说话，或直接用右键菜单添加。"
+L.INPUT_PLAYER_AMBIGUOUS = "同名但分属不同服务器：请补上服务器名，例如 张三-凤凰之神。"
 -- 关键词只有「拦截」一种动作：命中即拦，评分交给行为信号
 L.ACTION_BLOCK = "拦截"
 -- 三个列表的空状态提示，列表为空时显示在内容顶部
@@ -69,6 +72,9 @@ L.LIST_SCORE_ONLY_FORMAT = "%.1f 分"
 L.LIST_REASON_FORMAT = "触发：%s"
 -- 内置关键词在列表右侧的标记（只在内置词后追加，不含逗号）
 L.LIST_KEYWORD_BUILTIN_SUFFIX = "（内置）"
+-- 名单行右侧的身份标记：认的是 GUID 身份，还是仅仅一个名字
+L.LIST_IDENTITY_BOUND = "已绑定身份"
+L.LIST_IDENTITY_NAME = "仅按名字"
 
 L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
 L.CONTEXT_ADD_WHITELIST = "加入白名单"
@@ -101,6 +107,8 @@ L.SIGNAL_NAMES = {
 -- 斜杠命令
 L.SLASH_RESET_DONE = "评分记录已清空。"
 L.SLASH_USAGE_RESET = "用法：/cw reset scores"
+-- 玩家键值升级为 GUID 后的一次性提示：旧的按名字存储的名单条目已丢弃
+L.MIGRATE_IDENTITY_NOTICE = "玩家标识已升级为 GUID：旧的名单条目（按名字存储）已清空，需要重新添加；评分记录已自动合并。"
 
 -- /cw test 自检
 L.SELFCHECK_KEYWORD = "包含模式应命中「求代练」"

@@ -30,6 +30,38 @@ local function db()
     return value
 end
 
+-- 玩家键 → GUID。GUID 键本身就是 GUID；「name:」开头的名字键没有 GUID。
+local function guidOf(value, key)
+    if not ns.PlayerRegistry or type(key) ~= "string" then
+        return nil
+    end
+    local record = ns.PlayerRegistry.Get(value, key)
+    if record and record.guid then
+        return record.guid
+    end
+    if string.sub(key, 1, 5) ~= "name:" and ns.PlayerRegistry.IsPlayerKey(key) then
+        return key
+    end
+    return nil
+end
+
+-- 把输入框里的名字解析成一个可入名单的玩家键。
+-- 返回 pid、显示名、错误码（nil 表示成功）：
+--   unknown   —— 没见过这个名字，无法定位到具体角色
+--   ambiguous —— 同名但分属不同服务器，需要用户补服务器名
+local function resolvePlayerInput(value, text)
+    if not ns.PlayerRegistry then
+        return nil, nil, "unknown"
+    end
+    local resolved = ns.PlayerRegistry.Resolve(value, text)
+    if resolved.status ~= "ok" then
+        return nil, nil, resolved.status
+    end
+    local record = resolved.record
+    local displayName = (record and record.fullName) or text
+    return resolved.pid, displayName, nil
+end
+
 -- ---------- 垂直布局的代理设置 ----------
 
 -- 值存放在 db.settings 的指定键上
@@ -406,8 +438,10 @@ local function rebuildScores(current)
             end,
             blacklist = function()
                 local value = db()
-                value.blacklist[string.lower(item.key)] = {
+                value.blacklist[item.key] = {
                     name = item.name,
+                    fullName = item.name,
+                    guid = guidOf(value, item.key),
                     addedAt = ns.ChatHook.Now(),
                 }
                 SettingsPanel.RebuildLists()
@@ -430,8 +464,25 @@ local function rebuildBlacklist(current)
                 return
             end
             local value = db()
-            value.blacklist[string.lower(text)] = { name = text, addedAt = ns.ChatHook.Now() }
+            local pid, displayName, err = resolvePlayerInput(value, text)
+            if not pid then
+                -- 名单只按精确身份命中：定位不到具体角色时宁可不加，
+                -- 也不要加一条「可能命中很多人」的条目。
+                if err == "ambiguous" then
+                    list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
+                else
+                    list.hint:SetText(L.INPUT_PLAYER_UNRESOLVED)
+                end
+                return
+            end
+            value.blacklist[pid] = {
+                name = displayName,
+                fullName = displayName,
+                guid = guidOf(value, pid),
+                addedAt = ns.ChatHook.Now(),
+            }
             list.editBox:SetText("")
+            list.hint:SetText(L.INPUT_PLACEHOLDER_PLAYER)
             SettingsPanel.RebuildLists()
         end
         list.addButton:SetScript("OnClick", addPlayer)
@@ -443,7 +494,9 @@ local function rebuildBlacklist(current)
 
     local entries = ns.Blacklist.New(current.blacklist):List()
     for i, entry in ipairs(entries) do
-        placeRow(list, i, entry.name, entry.key, {
+        -- 右侧说明这条记录绑定的是身份（GUID）还是仅仅一个名字。
+        placeRow(list, i, entry.fullName or entry.name,
+            entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME, {
             remove = function()
                 local value = db()
                 value.blacklist[entry.key] = nil
@@ -454,8 +507,8 @@ local function rebuildBlacklist(current)
     finishRows(list, #entries, L.LIST_EMPTY_BLACKLIST)
 end
 
--- 白名单只做精确匹配，列表里同时显示显示名与完整键，
--- 让用户一眼看出「张三」和「张三-服务器」是两条不同的记录。
+-- 白名单与黑名单同规则：只认精确身份。
+-- 列表里同时显示显示名与身份类型，让用户一眼看出这条记录认的是谁。
 local function rebuildWhitelist(current)
     local list = SettingsPanel.whitelistList
     if not list then
@@ -469,8 +522,23 @@ local function rebuildWhitelist(current)
                 return
             end
             local value = db()
-            value.whitelist[string.lower(text)] = { name = text, addedAt = ns.ChatHook.Now() }
+            local pid, displayName, err = resolvePlayerInput(value, text)
+            if not pid then
+                if err == "ambiguous" then
+                    list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
+                else
+                    list.hint:SetText(L.INPUT_PLAYER_UNRESOLVED)
+                end
+                return
+            end
+            value.whitelist[pid] = {
+                name = displayName,
+                fullName = displayName,
+                guid = guidOf(value, pid),
+                addedAt = ns.ChatHook.Now(),
+            }
             list.editBox:SetText("")
+            list.hint:SetText(L.INPUT_WHITELIST_HINT)
             SettingsPanel.RebuildLists()
         end
         list.addButton:SetScript("OnClick", addPlayer)
@@ -480,9 +548,10 @@ local function rebuildWhitelist(current)
         SettingsPanel.whitelistList = list
     end
 
-    local entries = ns.Blacklist.New(current.whitelist or {}, { exactOnly = true }):List()
+    local entries = ns.Blacklist.New(current.whitelist or {}):List()
     for i, entry in ipairs(entries) do
-        placeRow(list, i, entry.name, entry.key, {
+        placeRow(list, i, entry.fullName or entry.name,
+            entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME, {
             remove = function()
                 local value = db()
                 value.whitelist[entry.key] = nil

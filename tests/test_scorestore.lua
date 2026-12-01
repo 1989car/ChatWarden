@@ -3,6 +3,7 @@
 -- 评分计算仍走真实的 Core/ScoreEngine.lua。
 local H = require("tests.harness")
 local ScoreEngine = H.loadModule("Core/ScoreEngine.lua")
+local PlayerRegistry = H.loadModule("Core/PlayerRegistry.lua")
 
 local NOW = 1000000
 local HALF_LIFE = 10                     -- 10 分钟
@@ -21,6 +22,7 @@ local function makeStore(scores, halfLifeMinutes, chatHook)
     }
     local ns = {
         ScoreEngine = ScoreEngine,
+        PlayerRegistry = PlayerRegistry,
         Storage = {
             GetDB = function() return db end,
             EnsureDefaults = function() end,
@@ -136,6 +138,15 @@ local function testVisibleListSkipsTinyAndFallsBackToKey()
     H.assertEqual(list2[1].name, "nokey", "没有 displayName 时 name 回退为 key")
 end
 
+local function testVisibleListFallsBackToRegistryName()
+    -- 键是 GUID，直接显示没有意义：没有 displayName 时回玩家登记表取完整名。
+    local store = makeStore({ ["Player-1-1"] = { score = 3, updated = NOW } })
+    db.players = { ["Player-1-1"] = { guid = "Player-1-1", fullName = "张三-甲", name = "张三" } }
+    local list = store.GetVisibleList(db, NOW)
+
+    H.assertEqual(list[1].name, "张三-甲", "没有 displayName 时应回登记表取完整名")
+end
+
 local function testVisibleListUsesSettingsHalfLife()
     local entries = { ["张"] = { score = 8, updated = NOW - 10 * MINUTE } }
 
@@ -154,5 +165,6 @@ testPruneIgnoresInvalidInput()
 testVisibleListSortsByDecayedScore()
 testVisibleListSortsTieByKey()
 testVisibleListSkipsTinyAndFallsBackToKey()
+testVisibleListFallsBackToRegistryName()
 testVisibleListUsesSettingsHalfLife()
 testStartWiresRecentMessagePruning()

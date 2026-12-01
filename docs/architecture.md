@@ -21,7 +21,8 @@ tests/              离线断言
 | `Core/ScoreEngine.lua` | 七类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Behavior.lua` | 会话级行为状态：同玩家最小间隔、节奏采样、整段重复文本精简（纯内存，不落存档） |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
-| `Core/Blacklist.lua` | 玩家名单查询（默认精确名 + 跨 realm 前缀匹配；`exactOnly` 供白名单使用） |
+| `Core/Blacklist.lua` | 玩家名单查询（按玩家唯一键精确命中：GUID 键或名字键；不含跨 realm 通配） |
+| `Core/PlayerRegistry.lua` | 玩家身份登记表：唯一键生成（GUID 优先，缺 GUID 时用 `name:` + 小写全名）、名字反查、历史别名、旧名单条目清理 |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
 | `API/ChatHook.lua` | 过滤器注册/注销、载荷取值、去重、调用 Core 判定 |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
@@ -41,13 +42,14 @@ tests/              离线断言
    ├─ 存档字段缺失（settings / scores 非表）？ → 放行
    ├─ 总开关关闭？ ─────────────────────────→ 放行
    ├─ canaccessvalue 检查失败（聊天锁定）？ → 放行
-   ├─ 发送者规范化（Ambiguate + lower）
+   ├─ 发送者规范化（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
+   ├─ 登记玩家（GUID / 完整名 / 短名写入 Core/PlayerRegistry 的登记表）
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行
    ├─ Policy.Classify → 频道类别
    │
    ├─ ChatHook.ResolvePlayerVerdict
    │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
-   │     └─ 白名单命中 → 放行（精确匹配，不跨 realm）
+   │     └─ 白名单命中 → 放行（只认同一个玩家，不跨 realm、不跨改名）
    ├─ Policy.ShouldInspect → 不管辖则放行
    ├─ 节奏采样（Behavior.Sample，按玩家 + 频道分桶）→ 命中稳定节奏则给本条加周期分
    ├─ 短窗口重复（15 秒内同文本）→ 命中则拦截，原因「重复消息」（仍继续算分）
@@ -74,15 +76,18 @@ tests/              离线断言
 
 行为规则由 `Core/Behavior.lua` 提供：节奏采样、同玩家最小间隔、整段重复文本精简。它的状态**只存在于内存**，客户端重启即清空，不写进存档；写进存档的只有两个设置项本身（`minIntervalSamePlayer`、`condenseEnabled`）。采样按「玩家 + 频道」分桶，间隔按玩家计时，被拦下的消息**不刷新**间隔计时——持续刷屏的人必须真的等一会儿才能继续发出去。精简只作用于公共频道与喊话，密语与私密频道不参与：队友的话有实际语义，压缩掉会让人误读。追踪的条目有上限（玩家 256、样本分组 1024），超限后淘汰最久没有活动的那些条目，避免长时间挂机后内存无限增长。
 
+玩家身份由 `Core/PlayerRegistry.lua` 统一管理：内部键是 GUID（拿不到时退回 `name:` + 小写全名），前台一律显示完整名。名单只做精确身份命中，不再跨 realm 通配；改名后仍能命中，靠的是 GUID 键而不是名字。详见 [player-identity.md](player-identity.md)。
+
 ## 模块装配
 
 `ChatWarden.lua` 在 `ADDON_LOADED` 后按序执行：
 
 1. `Storage.GetDB()` + `EnsureDefaults()`——读盘并补齐缺失字段。
-2. `ScoreStore.Start()`——启动 60 秒定时清理，并注册登出写盘。
-3. `ChatHook.OnDecision(...)`——把拦截记录接到过滤 tab。
-4. `SettingsPanel.Register()`、`ContextMenu.Register()`——注册界面。
-5. 设置项 `enabled` 为真时 `ChatHook.Enable()`。
+2. `PlayerRegistry.NormalizeIdentity(db)`——清理旧版按名字存的名单条目（键形态已过时，留着永远匹配不上），有条目被清理时在聊天框提示一次。
+3. `ScoreStore.Start()`——启动 60 秒定时清理，并注册登出写盘。
+4. `ChatHook.OnDecision(...)`——把拦截记录接到过滤 tab。
+5. `SettingsPanel.Register()`、`ContextMenu.Register()`——注册界面。
+6. 设置项 `enabled` 为真时 `ChatHook.Enable()`。
 
 `Core/` 各模块在文件末尾把自身挂到插件私有表 `ns`，`ChatWarden.lua` 里另有 `or {}` 兜底，避免缺文件时引导崩溃。
 
@@ -95,4 +100,5 @@ tests/              离线断言
 | 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
 | 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
 | 新增行为规则 | `Core/Behavior.lua` 新增纯函数 + `API/ChatHook.lua` 的判定链接入 + `API/Locale.lua` 的文案 + `tests/test_behavior.lua` 断言 |
+| 新增玩家身份来源 | `Core/PlayerRegistry.lua` 的键生成与登记 + `API/ChatHook.lua` 取 GUID 的地方 + `API/Locale.lua` 的文案 + `tests/test_playerregistry.lua` 断言 |
 | 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |

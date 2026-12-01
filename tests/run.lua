@@ -11,6 +11,7 @@ local TEST_FILES = {
     "tests.test_behavior",
     "tests.test_policy",
     "tests.test_blacklist",
+    "tests.test_playerregistry",
     "tests.test_chathook",
     "tests.test_scorestore",
 }

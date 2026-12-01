@@ -13,12 +13,32 @@ ns.ScoreEngine = ns.ScoreEngine or {}
 ns.Behavior = ns.Behavior or {}
 ns.Policy = ns.Policy or {}
 ns.Blacklist = ns.Blacklist or {}
+ns.PlayerRegistry = ns.PlayerRegistry or {}
 
 local logoutFrame = nil
+
+local function printToPlayer(text)
+    local frame = DEFAULT_CHAT_FRAME
+    if frame then
+        frame:AddMessage("|cff33ff99ChatWarden|r: " .. text)
+    else
+        print("ChatWarden: " .. text)
+    end
+end
 
 local function onAddonLoaded()
     local db = ns.Storage.GetDB()
     ns.Storage.EnsureDefaults(db)
+
+    -- 玩家键值升级为 GUID：旧存档里「按名字存储」的名单条目永远匹配不上，
+    -- 直接丢弃并提示用户重新添加。评分记录不丢，观测到该玩家时会自动合并。
+    local notice = ns.Locale and ns.Locale.MIGRATE_IDENTITY_NOTICE
+    if ns.PlayerRegistry.NormalizeIdentity then
+        local dropped = ns.PlayerRegistry.NormalizeIdentity(db)
+        if dropped and (dropped.blacklist > 0 or dropped.whitelist > 0) and notice then
+            printToPlayer(notice)
+        end
+    end
 
     -- 评分状态：每 60 秒清理过期记录，登出前再 flush 一次
     ns.ScoreStore.Start()
@@ -53,15 +73,6 @@ end
 EventUtil.ContinueOnAddOnLoaded(ADDON_NAME, onAddonLoaded)
 
 -- ---------- 斜杠命令 ----------
-
-local function printToPlayer(text)
-    local frame = DEFAULT_CHAT_FRAME
-    if frame then
-        frame:AddMessage("|cff33ff99ChatWarden|r: " .. text)
-    else
-        print("ChatWarden: " .. text)
-    end
-end
 
 local function printStatus()
     local db = ns.Storage.GetDB()

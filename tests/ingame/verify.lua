@@ -177,7 +177,9 @@ do
     do
         local event = "CHAT_MSG_OFFICER"
         local sender = "ChatWarden验证-不存在的服务器"
-        local senderKey = string.lower(sender)
+        -- 名单键是玩家唯一键：这个假发送者没有 GUID，用「名字键」形态
+        -- （name: + 小写完整名），与 ChatHook 的回退键一致。
+        local senderKey = "name:" .. string.lower(sender)
         local markerText = "ChatWarden 本地机密值模拟"
         local probeCallback = nil
         local probeRegistered = false
@@ -219,7 +221,7 @@ do
             -- 临时黑名单让“前置检查失效”必然表现为拦截；探测过滤器排在 ChatHook 后，
             -- 正常放行时一定会继续执行。探测失败时禁用过滤 tab 写入，避免污染记录。
             oldBlacklistEntry = db.blacklist[senderKey]
-            db.blacklist[senderKey] = { name = sender, addedAt = 0 }
+            db.blacklist[senderKey] = { name = sender, fullName = sender, addedAt = 0 }
             blacklistChanged = true
             oldFilteredTabEnabled = db.settings.filteredTabEnabled
             db.settings.filteredTabEnabled = false

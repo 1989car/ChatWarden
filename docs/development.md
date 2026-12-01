@@ -21,7 +21,7 @@ lua5.1 tests/run.lua
 
 期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
 
-测试只覆盖能脱游戏运行的部分：`Core/` 五个模块，加上 `API/ChatHook.lua` 的 `DedupeKey`、`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
+测试只覆盖能脱游戏运行的部分：`Core/` 六个模块，加上 `API/ChatHook.lua` 的 `DedupeKey`、`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision`、`UpgradeNameEntries`、`MigrateLegacyScores`，以及 `API/ScoreStore.lua` 的 `GetVisibleList`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
 
 ## 静态检查
 
@@ -100,6 +100,12 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 
 `UnitInParty` / `UnitInRaid` 接受的是 unitToken（`"party1"`、`"raid3"`），传玩家名恒为 false。因此 `API/ChatHook.lua` 用载荷第 12 位 `guid` 逐个比对 `UnitGUID("raid"..i)` / `UnitGUID("party"..i)` 判定队伍与团队成员。
 
+### 玩家唯一键就是载荷第 12 位
+
+同一个 `guid` 也是插件内部的玩家唯一键：有 GUID 用 GUID，没有（NPC、系统消息、少数战网场景）退回 `name:` + 小写完整名。载荷第 2 位 `senderName` 在跨服时带 `-Realm` 后缀，同服不带，因此「完整名」能把同名跨服的玩家区分开。
+
+改玩家键相关代码前先读 [player-identity.md](player-identity.md)：键的形态、名单语义、旧存档迁移都在那里。名单条目是 GUID 键与名字键混排的表，键形如 `Player-1234-0000ABCD` 或 `name:张三-凤凰之神`；旧版「小写名字」键的条目无法再命中，插件启动时直接丢弃并提示一次。
+
 ### 过滤信息 tab 的三处修正
 
 `FCF_OpenTemporaryWindow("CHAT_WARDEN_FILTERED", nil, DEFAULT_CHAT_FRAME)` 创建的是带标签的临时聊天窗，创建后必须做三件事：
@@ -138,3 +144,4 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 - 新增界面文本：只加到 `API/Locale.lua`。
 - 新增 API 文件：同时更新 `ChatWarden.toc` 的加载顺序。
 - 修改分层边界：`Core/` 里不得出现 `CreateFrame`、`GetTime`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符。
+- 改玩家身份、名单或评分记录的键：先确认 `Core/PlayerRegistry.lua` 的键生成、`Core/Blacklist.lua` 的精确命中语义，以及旧存档的迁移路径（见 [player-identity.md](player-identity.md)）。

@@ -16,20 +16,62 @@ local registered = false
 -- 在线与离线好友共用一套菜单内容
 local MENU_TAGS = { "MENU_UNIT_FRIEND", "MENU_UNIT_FRIEND_OFFLINE" }
 
-local function addToBlacklist(name)
+-- 定位右键菜单里的这个玩家，返回 pid 与 GUID。
+-- 优先用菜单自带的 GUID（好友框架会带上），没有就用玩家登记表按完整名反查，
+-- 再没有就退回「只按名字登记」——这种条目同名同服才算命中。
+local function resolveIdentity(db, name, guid)
+    if ns.PlayerRegistry then
+        if type(guid) == "string" and guid ~= "" then
+            local pid = ns.PlayerRegistry.PlayerId(guid, name)
+            if pid then
+                return pid, guid
+            end
+        end
+        local matches = ns.PlayerRegistry.FindByFullName(db, name)
+        if #matches == 1 then
+            local record = ns.PlayerRegistry.Get(db, matches[1])
+            return matches[1], record and record.guid
+        end
+        return ns.PlayerRegistry.NameId(name), nil
+    end
+    if type(guid) == "string" and guid ~= "" then
+        return guid, guid
+    end
+    return "name:" .. string.lower(name), nil
+end
+
+local function addToList(field, name, guid)
     local db = ns.Storage.GetDB()
     ns.Storage.EnsureDefaults(db)
-    db.blacklist[string.lower(name)] = { name = name, addedAt = ns.ChatHook.Now() }
+    -- 菜单给出的 GUID 先登记进身份表：名字 → GUID 的映射因此在入名单之前就有了，
+    -- 之后在设置面板里直接输入这个名字也能定位到同一个角色。
+    if ns.PlayerRegistry and type(guid) == "string" and guid ~= "" then
+        local shortName = name
+        local dash = string.find(shortName, "-", 1, true)
+        if dash then
+            shortName = string.sub(shortName, 1, dash - 1)
+        end
+        ns.PlayerRegistry.Touch(db, guid, name, shortName, ns.ChatHook.Now())
+    end
+    local pid, resolvedGuid = resolveIdentity(db, name, guid)
+    if not pid then
+        return
+    end
+    db[field][pid] = {
+        name = name,
+        fullName = name,
+        guid = resolvedGuid,
+        addedAt = ns.ChatHook.Now(),
+    }
     ns.SettingsPanel.RebuildLists()
 end
 
-local function addToWhitelist(name)
-    local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
-    -- 白名单只做精确匹配，因此这里保留完整名（含 realm），
-    -- 与黑名单「只填角色名即跨服」的语义刻意不同。
-    db.whitelist[string.lower(name)] = { name = name, addedAt = ns.ChatHook.Now() }
-    ns.SettingsPanel.RebuildLists()
+local function addToBlacklist(name, guid)
+    addToList("blacklist", name, guid)
+end
+
+local function addToWhitelist(name, guid)
+    addToList("whitelist", name, guid)
 end
 
 local function addToKeywords(name)
@@ -49,13 +91,15 @@ local function modifyPlayerMenu(ownerRegion, rootDescription, contextData)
     if type(name) ~= "string" or name == "" then
         return
     end
+    -- 好友框架会带上 GUID；聊天里右键玩家链接没有 GUID，此时走登记表反查。
+    local guid = contextData.guid
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_BLACKLIST, function()
-        addToBlacklist(name)
+        addToBlacklist(name, guid)
     end)
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_WHITELIST, function()
-        addToWhitelist(name)
+        addToWhitelist(name, guid)
     end)
 
     rootDescription:CreateButton(ns.Locale.CONTEXT_ADD_KEYWORD, function()

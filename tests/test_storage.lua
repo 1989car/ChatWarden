@@ -145,6 +145,21 @@ local function testRecentMessagesIsInitialized()
     H.assertEqual(type(db.recentMessages), "table", "短窗口记录应初始化为空表")
 end
 
+local function testPlayerRegistryIsInitialized()
+    local db = {}
+    Storage.EnsureDefaults(db)
+
+    H.assertEqual(type(db.players), "table", "玩家登记表应初始化为空表")
+    H.assertEqual(type(db.playerNames), "table", "玩家名字索引应初始化为空表")
+end
+
+local function testEnsureDefaultsKeepsExistingRegistry()
+    local db = { players = { ["Player-1-1"] = { guid = "Player-1-1" } } }
+    Storage.EnsureDefaults(db)
+
+    H.assertNotNil(db.players["Player-1-1"], "已有玩家登记不应被清空")
+end
+
 local function testRemovedBuiltinStaysRemoved()
     local db = { removedBuiltin = { ["代练"] = true } }
     Storage.EnsureDefaults(db)
@@ -265,6 +280,8 @@ testLegacyStringArrayKeywordsAreNormalized()
 testMigrationDoesNotResurrectRemovedBuiltin()
 testWhitelistIsInitialized()
 testRecentMessagesIsInitialized()
+testPlayerRegistryIsInitialized()
+testEnsureDefaultsKeepsExistingRegistry()
 testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
