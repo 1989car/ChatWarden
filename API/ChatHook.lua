@@ -271,7 +271,8 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
         if type(entry) ~= "table" then
             entry = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
         end
-        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text }, now)
+        local periodic = behavior and behavior.periodic or false
+        result = ns.ScoreEngine.Evaluate(engine, entry, { text = text, periodic = periodic }, now)
         -- 评分列表的显示名只能在这里补，否则列表里会出现小写完整名。
         entry.displayName = displayName
         db.scores[senderKey] = entry
@@ -379,8 +380,11 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     end
 
     local behaviorNow = ChatHook.BehaviorNow()
+    -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离
+    local channelKey = event .. "|" .. tostring(arg9)
+    local periodic = ns.Behavior.Sample(behaviorNow, senderKey, channelKey)
     local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now,
-        { now = behaviorNow })
+        { now = behaviorNow, channelKey = channelKey, periodic = periodic })
     if decision then
         ChatHook.NotifyDecisions(decision)
         return true

@@ -324,3 +324,21 @@ testIntervalBlocksSecondMessage()
 testIntervalPassesAfterThreshold()
 testIntervalDisabledByZero()
 testIntervalOffWhenBehaviorIsAbsent()
+
+-- ---------- 周期信号进入判定 ----------
+
+local function testPeriodicSignalReachesScore()
+    ns.Behavior.Reset()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    settings.threshold = 2
+    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000,
+        { now = 1000, periodic = true })
+    H.assertNotNil(decision, "周期信号达到阈值时应产生拦截")
+    if decision then
+        H.assertEqual(decision.reasonKey, "score", "周期信号走分值拦截")
+        H.assertEqual(db.scores["张三-甲"].score, 3, "周期信号应加 3 分")
+    end
+end
+
+testPeriodicSignalReachesScore()
