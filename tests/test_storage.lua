@@ -271,3 +271,23 @@ testCopyDefaultsReturnsFreshTable()
 testGetDBCreatesMissingGlobal()
 testEnsureDefaultsHandlesNonTable()
 testEnsureDefaultsKeepsExistingSave()
+
+-- ---------- 新增设置项 ----------
+
+local function testBehaviorSettingsHaveDefaults()
+    local db = {}
+    Storage.EnsureDefaults(db)
+    H.assertEqual(db.settings.minIntervalSamePlayer, 3, "同玩家最小间隔默认 3 秒")
+    H.assertEqual(db.settings.condenseEnabled, false, "精简默认关闭")
+end
+
+local function testBehaviorSettingsAreIdempotent()
+    local db = {}
+    Storage.EnsureDefaults(db)
+    db.settings.minIntervalSamePlayer = 10
+    Storage.EnsureDefaults(db)
+    H.assertEqual(db.settings.minIntervalSamePlayer, 10, "已有设置不应被默认值覆盖")
+end
+
+testBehaviorSettingsHaveDefaults()
+testBehaviorSettingsAreIdempotent()
