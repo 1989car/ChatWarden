@@ -58,3 +58,65 @@ testIntervalLongEnoughPasses()
 testZeroThresholdDisabled()
 testBlockedMessageDoesNotRefreshTimer()
 testIntervalIsPerPlayer()
+
+-- ---------- 周期采样 ----------
+
+-- 往采样器里灌一组时间戳，返回最后一次调用的结果
+local function feed(times, senderKey, channelKey)
+    senderKey = senderKey or "张三-甲"
+    channelKey = channelKey or "CHAT_MSG_CHANNEL|综合"
+    local result = false
+    for _, t in ipairs(times) do
+        result = Behavior.Sample(t, senderKey, channelKey)
+    end
+    return result
+end
+
+local function testSampleNeedsFiveTimestamps()
+    Behavior.Reset()
+    H.assertFalse(feed({ 0, 10, 20, 30 }), "4 个样本（3 个间隔）不应命中")
+end
+
+local function testSampleHitsOnSteadyRhythm()
+    Behavior.Reset()
+    H.assertTrue(feed({ 0, 10, 20, 30, 40 }), "等间隔 10 秒应命中")
+end
+
+local function testSampleRejectsJitter()
+    Behavior.Reset()
+    H.assertFalse(feed({ 0, 10, 23, 32, 52 }), "抖动明显的节奏不应命中")
+end
+
+local function testSampleRejectsTooFast()
+    Behavior.Reset()
+    H.assertFalse(feed({ 0, 2, 4, 6, 8 }), "间隔小于 3 秒属于连发，不应由周期规则命中")
+end
+
+local function testSampleDropsExpiredTimestamps()
+    Behavior.Reset()
+    H.assertFalse(feed({ 0, 10, 20, 30 }), "4 个样本不应命中")
+    -- 第 5 个样本到来时，300 秒窗口外的旧样本应被丢弃，节奏重新累计
+    H.assertFalse(feed({ 400 }), "窗口外的旧样本应被丢弃，节奏重新累计")
+end
+
+local function testSampleIsolatesChannels()
+    Behavior.Reset()
+    H.assertTrue(feed({ 0, 10, 20, 30, 40 }), "综合频道应命中")
+    H.assertFalse(feed({ 0 }, "张三-甲", "CHAT_MSG_CHANNEL|其它"),
+        "另一频道应独立累计，不能借用别的频道的样本")
+end
+
+local function testSampleIsolatesPlayers()
+    Behavior.Reset()
+    H.assertTrue(feed({ 0, 10, 20, 30, 40 }), "张三-甲应命中")
+    H.assertFalse(feed({ 0 }, "李四-甲", "CHAT_MSG_CHANNEL|综合"),
+        "其它玩家应独立累计，不能借用别的玩家的样本")
+end
+
+testSampleNeedsFiveTimestamps()
+testSampleHitsOnSteadyRhythm()
+testSampleRejectsJitter()
+testSampleRejectsTooFast()
+testSampleDropsExpiredTimestamps()
+testSampleIsolatesChannels()
+testSampleIsolatesPlayers()

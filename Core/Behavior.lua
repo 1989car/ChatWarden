@@ -29,9 +29,74 @@ function Behavior.MarkAccepted(now, senderKey)
     lastAccepted[senderKey] = now
 end
 
+-- 样本窗口（秒）：超过窗口的样本直接丢弃
+local SAMPLE_WINDOW = 300
+-- 每组最多保留的样本数
+local SAMPLE_LIMIT = 6
+-- 间隔下限（秒）：小于它算「连发」，交给 ScoreEngine 的 floodRate 处理
+local SAMPLE_MIN_INTERVAL = 3
+-- 相邻间隔的相对偏差上限，与 Acamar 的 deviation_threshold 一致
+local DEVIATION_LIMIT = 0.25
+
+-- 每个 (玩家, 频道) 的最近消息时间戳
+local samples = {}
+
+-- 相对偏差：|a-b| / b
+local function deviation(a, b)
+    if b <= 0 then
+        return math.huge
+    end
+    return math.abs(a - b) / b
+end
+
+-- 采样并判断当前是否处于稳定周期。
+-- 返回 true 表示节奏稳定（连续三个间隔彼此相近，且都不短于 3 秒）。
+function Behavior.Sample(now, senderKey, channelKey)
+    local key = senderKey .. "\0" .. channelKey
+    local times = samples[key]
+    if not times then
+        times = {}
+        samples[key] = times
+    end
+
+    -- 丢掉窗口外的样本
+    local kept = {}
+    for i = 1, #times do
+        if now - times[i] <= SAMPLE_WINDOW then
+            kept[#kept + 1] = times[i]
+        end
+    end
+    times = kept
+    times[#times + 1] = now
+    -- 只保留最近 SAMPLE_LIMIT 个样本
+    while #times > SAMPLE_LIMIT do
+        table.remove(times, 1)
+    end
+    samples[key] = times
+
+    -- 需要 5 个样本，也就是 4 个间隔
+    if #times < 5 then
+        return false
+    end
+
+    local d1 = times[2] - times[1]
+    local d2 = times[3] - times[2]
+    local d3 = times[4] - times[3]
+    local d4 = times[5] - times[4]
+    if d1 < SAMPLE_MIN_INTERVAL or d2 < SAMPLE_MIN_INTERVAL
+        or d3 < SAMPLE_MIN_INTERVAL or d4 < SAMPLE_MIN_INTERVAL then
+        return false
+    end
+
+    return deviation(d1, d2) <= DEVIATION_LIMIT
+        and deviation(d2, d3) <= DEVIATION_LIMIT
+        and deviation(d3, d4) <= DEVIATION_LIMIT
+end
+
 -- 清空全部行为状态（客户端重启即自然清空；供测试与将来的手动重置使用）。
 function Behavior.Reset()
     lastAccepted = {}
+    samples = {}
 end
 
 local _, addonNS = ...
