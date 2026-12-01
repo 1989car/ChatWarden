@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ChatWarden
 ## Author: Oishi
-## Version: 0.3.0
+## Version: 0.1.0
 ## Notes: 聊天过滤插件：关键词过滤、自动评分屏蔽、黑名单、白名单、过滤信息 tab
 ## SavedVariables: ChatWardenDB
 ## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
