@@ -25,6 +25,7 @@ local REASON_COLORS = {
     score = "|cffff8000",
     blacklist = "|cffff4040",
     duplicate = "|cff40c0ff",
+    interval = "|cffa335ee",
 }
 
 local function db()
