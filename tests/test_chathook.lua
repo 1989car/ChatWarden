@@ -8,12 +8,15 @@ ns.KeywordFilter = H.loadModule("Core/KeywordFilter.lua")
 ns.ScoreEngine = H.loadModule("Core/ScoreEngine.lua")
 ns.Behavior = H.loadModule("Core/Behavior.lua")
 ns.Blacklist = H.loadModule("Core/Blacklist.lua")
+ns.Policy = H.loadModule("Core/Policy.lua")
 ns.Locale = {
     REASON_KEYWORD_FMT = "关键词:%s",
     REASON_SCORE_FMT = "分值 %.1f ≥ %.0f",
     REASON_BLACKLIST = "黑名单",
     REASON_DUPLICATE = "重复消息",
     REASON_INTERVAL = "间隔过短",
+    CONDENSE_PREFIX = "[精简] ",
+    CONDENSE_REPEAT_FMT = "%s ×%d",
     PLUGIN_ERROR = "错误：%s",
 }
 
@@ -342,3 +345,69 @@ local function testPeriodicSignalReachesScore()
 end
 
 testPeriodicSignalReachesScore()
+
+-- ---------- 消息精简与改写 ----------
+
+local function condenseArgs(text)
+    -- arg1..arg14，与暴雪过滤器的参数顺序一致
+    return { text, "发送者", "通用语", "", "", "", 0, 0, "综合", 0, 12345, "玩家GUID", "bn-1234", false }
+end
+
+local function testCondenseDisabledReturnsNil()
+    H.assertNil(ChatHook.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), false),
+        "开关关闭时不应改写")
+end
+
+local function testCondenseRewritesRepeatingText()
+    local out = ChatHook.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), true)
+    H.assertNotNil(out, "整段重复的文本应被改写")
+    if out then
+        H.assertEqual(out[1], "[精简] 刷屏 ×15", "改写后的文本应带前缀与次数")
+    end
+end
+
+local function testCondenseKeepsArgumentPositions()
+    local args = condenseArgs(string.rep("刷屏", 15))
+    local out = ChatHook.BuildTransformedArgs("say", args, true)
+    if out then
+        H.assertEqual(select("#", unpack(out, 1, 14)), 14, "回传参数必须恰好 14 个")
+        H.assertEqual(out[2], "发送者", "arg2 原样回传")
+        H.assertEqual(out[9], "综合", "arg9 原样回传")
+        H.assertEqual(out[11], 12345, "arg11 原样回传")
+        H.assertEqual(out[12], "玩家GUID", "arg12 原样回传")
+        H.assertEqual(out[13], "bn-1234", "arg13 原样回传")
+        H.assertEqual(out[14], false, "arg14 原样回传")
+    end
+end
+
+local function testCondenseSkipsWhisper()
+    H.assertNil(ChatHook.BuildTransformedArgs("whisper", condenseArgs(string.rep("刷屏", 15)), true),
+        "密语不应被改写")
+end
+
+local function testCondenseSkipsPrivate()
+    H.assertNil(ChatHook.BuildTransformedArgs("private", condenseArgs(string.rep("刷屏", 15)), true),
+        "私密频道不应被改写")
+end
+
+local function testCondenseKeepsNonRepeatingText()
+    H.assertNil(ChatHook.BuildTransformedArgs("say",
+        condenseArgs("abcdefghijklmnopqrstuvwxyz0123456789"), true),
+        "非整段重复的文本不应被改写")
+end
+
+local function testCondenseSkipsWhenNotShorter()
+    -- 30 个字符：重复单元 11 字符 ×2 + 尾部 8 字符。
+    -- 压缩成「[精简] xxxxxxxxxxxxx ×2 + 尾部」后反而比原文长，应当放弃改写。
+    local text = string.rep("x", 22) .. "12345678"
+    H.assertNil(ChatHook.BuildTransformedArgs("say", condenseArgs(text), true),
+        "改写后不比原文短时应放弃改写")
+end
+
+testCondenseDisabledReturnsNil()
+testCondenseRewritesRepeatingText()
+testCondenseKeepsArgumentPositions()
+testCondenseSkipsWhisper()
+testCondenseSkipsPrivate()
+testCondenseKeepsNonRepeatingText()
+testCondenseSkipsWhenNotShorter()
