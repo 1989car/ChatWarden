@@ -257,6 +257,7 @@ function SettingsPanel.Register()
     registerToggle(category, "scoreEnabled", L.TOGGLE_SCORE, L.TOGGLE_SCORE_TOOLTIP, true)
     registerToggle(category, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
     registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
+    registerToggle(category, "condenseEnabled", L.TOGGLE_CONDENSE, L.TOGGLE_CONDENSE_TOOLTIP, false)
 
     registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
@@ -264,6 +265,8 @@ function SettingsPanel.Register()
         sliderValueFormatter(L.SLIDER_VALUE_HALF_LIFE))
     registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200,
         sliderValueFormatter(L.SLIDER_VALUE_LOG_LIMIT))
+    registerSlider(category, "minIntervalSamePlayer", L.SLIDER_MIN_INTERVAL, L.SLIDER_MIN_INTERVAL_TOOLTIP,
+        0, 60, 1, 3, sliderValueFormatter(L.SLIDER_VALUE_MIN_INTERVAL))
 
     registerChannelToggle(category, "general", L.CHANNEL_GENERAL)
     registerChannelToggle(category, "zone", L.CHANNEL_ZONE)

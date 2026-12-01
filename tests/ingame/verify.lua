@@ -594,6 +594,29 @@ do
         end)
     end
 
+    -- H. 行为规则：间隔拦截与精简改写。
+    do
+        runGroup("H. 行为规则（最小间隔 / 精简改写）", function()
+            local utilExists = type(ChatFrameUtil) == "table"
+            check(utilExists, "ChatFrameUtil 全局应存在")
+            if not utilExists then
+                return
+            end
+
+            local repeated = string.rep("刷屏", 15)
+            local discarded, returnedText, returnedSender = ChatFrameUtil.ProcessMessageEventFilters(
+                { name = "假聊天框" }, "CHAT_MSG_SAY",
+                repeated, "验证玩家-不存在的服务器", "通用语", "", "", "",
+                0, 0, "", 0, 771602, "", 0, false)
+            check(discarded == false, "未命中过滤规则时消息应放行")
+            check(returnedSender == "验证玩家-不存在的服务器",
+                "改写后 arg2 仍应是发送者")
+            manual("精简改写需要开启设置项「精简重复内容」并在说频道发一条整段重复的消息肉眼确认。")
+
+            manual("最小间隔需要真实连续发言才能确认：开启 3 秒阈值后连发两条，观察第二条是否消失。")
+        end)
+    end
+
     output(string.format("全部结束：PASS %d / FAIL %d / 需人工确认 %d",
         totalPassed, totalFailed, totalManual))
     if totalFailed > 0 then

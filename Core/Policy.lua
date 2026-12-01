@@ -15,7 +15,7 @@ Policy.CHANNEL_KINDS = {
     private = "private",
 }
 
--- 可以做「精简显示」的频道种类。
+-- 可以做「重复文本压缩显示」的频道种类。
 -- 密语与私密频道不在其中：队友的话有实际语义，压缩掉会让人误读。
 Policy.CONDENSABLE_KINDS = {
     general = true,
