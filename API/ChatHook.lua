@@ -43,6 +43,15 @@ function ChatHook.Now()
     return time()
 end
 
+-- 行为计时用的单调时钟。GetTime() 是客户端启动以来的秒数，
+-- 不会被系统时间回拨影响；取不到时退回 time()。
+function ChatHook.BehaviorNow()
+    if type(GetTime) == "function" then
+        return GetTime()
+    end
+    return time()
+end
+
 -- 去重键：同一 lineID 代表同一条消息实例。
 -- 同一条 lineID 在不同频道（channelBaseName）下是不同的消息，因此把频道身份也拼进键里，
 -- 否则综合频道与某个自定义频道里的同号消息会被误判成重复。
@@ -246,7 +255,7 @@ end
 
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词时，该玩家的历史仍然有效。
-function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
+function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now, behavior)
     local duplicate = ChatHook.TrackDuplicate(db, senderKey, text, now)
 
     local blockedName = ChatHook.EvaluateKeywords(db, settings, text)
@@ -280,6 +289,15 @@ function ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text
     if blockedName then
         return makeDecision(kind, senderKey, displayName, text,
             string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score)
+    end
+
+    -- 同玩家最小间隔：比分值更容易解释「为什么这条被拦」。
+    -- behavior 为 nil 时行为规则整体不启用（既有调用方与离线测试不受影响）。
+    if behavior and behavior.now and settings.minIntervalSamePlayer
+        and settings.minIntervalSamePlayer > 0
+        and ns.Behavior.CheckInterval(behavior.now, senderKey, settings.minIntervalSamePlayer) then
+        return makeDecision(kind, senderKey, displayName, text,
+            ns.Locale.REASON_INTERVAL, "interval", score)
     end
 
     if result and result.blocked then
@@ -360,11 +378,17 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return
     end
 
-    local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now)
+    local behaviorNow = ChatHook.BehaviorNow()
+    local decision = ChatHook.BuildDecision(db, settings, kind, senderKey, displayName, text, now,
+        { now = behaviorNow })
     if decision then
         ChatHook.NotifyDecisions(decision)
         return true
     end
+
+    -- 放行：刷新「上次放行时间」，作为间隔计时的起点。
+    -- 被拦下的消息走不到这里，所以被拒绝的消息不消耗配额。
+    ns.Behavior.MarkAccepted(behaviorNow, senderKey)
 end
 
 function ChatHook.Enable()

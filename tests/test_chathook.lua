@@ -6,12 +6,14 @@ local H = require("tests.harness")
 local ns = {}
 ns.KeywordFilter = H.loadModule("Core/KeywordFilter.lua")
 ns.ScoreEngine = H.loadModule("Core/ScoreEngine.lua")
+ns.Behavior = H.loadModule("Core/Behavior.lua")
 ns.Blacklist = H.loadModule("Core/Blacklist.lua")
 ns.Locale = {
     REASON_KEYWORD_FMT = "关键词:%s",
     REASON_SCORE_FMT = "分值 %.1f ≥ %.0f",
     REASON_BLACKLIST = "黑名单",
     REASON_DUPLICATE = "重复消息",
+    REASON_INTERVAL = "间隔过短",
     PLUGIN_ERROR = "错误：%s",
 }
 
@@ -267,3 +269,58 @@ testFutureTimestampIsNotDuplicate()
 testPruneRemovesFutureTimestamps()
 testDuplicateStillAccumulatesScore()
 testDuplicateRefreshesTimestamp()
+
+-- ---------- 同玩家最小间隔 ----------
+
+local function intervalSettings()
+    local settings = decisionSettings()
+    settings.minIntervalSamePlayer = 3
+    return settings
+end
+
+local function testIntervalBlocksSecondMessage()
+    ns.Behavior.Reset()
+    local db = duplicateDb()
+    local settings = intervalSettings()
+    ns.Behavior.MarkAccepted(1000, "张三-甲")
+    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1002,
+        { now = 1002 })
+    H.assertNotNil(second, "2 秒内的第二条应被拦")
+    if second then
+        H.assertEqual(second.reasonKey, "interval", "原因应为间隔过短")
+        H.assertEqual(second.reason, "间隔过短", "拦截原因文案应来自 Locale")
+    end
+end
+
+local function testIntervalPassesAfterThreshold()
+    ns.Behavior.Reset()
+    local db = duplicateDb()
+    local settings = intervalSettings()
+    ns.Behavior.MarkAccepted(1000, "张三-甲")
+    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1003,
+        { now = 1003 }), "满 3 秒后不应再被拦")
+end
+
+local function testIntervalDisabledByZero()
+    ns.Behavior.Reset()
+    local db = duplicateDb()
+    local settings = intervalSettings()
+    settings.minIntervalSamePlayer = 0
+    ns.Behavior.MarkAccepted(1000, "张三-甲")
+    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001,
+        { now = 1001 }), "阈值为 0 时不应拦截")
+end
+
+local function testIntervalOffWhenBehaviorIsAbsent()
+    ns.Behavior.Reset()
+    local db = duplicateDb()
+    local settings = intervalSettings()
+    ns.Behavior.MarkAccepted(1000, "张三-甲")
+    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001),
+        "不传 behavior 时行为规则整体不启用")
+end
+
+testIntervalBlocksSecondMessage()
+testIntervalPassesAfterThreshold()
+testIntervalDisabledByZero()
+testIntervalOffWhenBehaviorIsAbsent()
