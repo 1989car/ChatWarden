@@ -16,14 +16,18 @@ local MAX_SAMPLE_GROUPS = 1024
 -- 丢掉最久没有活动的一批条目，直到数量回到上限以内。
 -- newestOf 返回条目的最后活动时间。返回处理后的条目数。
 local function evictOldest(store, limit, newestOf)
-    local entries = {}
     local count = 0
-    for key, value in pairs(store) do
+    for _ in pairs(store) do
         count = count + 1
-        entries[#entries + 1] = { key = key, newest = newestOf(value) }
     end
+    -- 没超上限就什么都不用做。这条路径每条消息都会走，
+    -- 先数个数再决定要不要建排序表，避免白建一张表再丢掉。
     if count <= limit then
         return count
+    end
+    local entries = {}
+    for key, value in pairs(store) do
+        entries[#entries + 1] = { key = key, newest = newestOf(value) }
     end
     table.sort(entries, function(a, b) return a.newest < b.newest end)
     for i = 1, count - limit do
@@ -86,8 +90,20 @@ end
 
 -- 采样并判断当前是否处于稳定周期。
 -- 返回 true 表示节奏稳定（连续三个间隔彼此相近，且都不短于 3 秒）。
+-- 采样键的上一份结果：连续消息通常来自同一个玩家和频道，记住上一次的拼接结果即可。
+local lastSampleSender = nil
+local lastSampleChannel = nil
+local lastSampleKey = nil
+
 function Behavior.Sample(now, senderKey, channelKey)
-    local key = senderKey .. "\0" .. channelKey
+    -- 采样键：同一个玩家在同一个频道的连续消息，键是不变的。
+    -- 用上一次的结果做记忆，省掉每条消息一次的字符串拼接。
+    if senderKey ~= lastSampleSender or channelKey ~= lastSampleChannel then
+        lastSampleSender = senderKey
+        lastSampleChannel = channelKey
+        lastSampleKey = senderKey .. "\0" .. channelKey
+    end
+    local key = lastSampleKey
     local times = samples[key]
     if not times then
         times = {}
@@ -95,20 +111,26 @@ function Behavior.Sample(now, senderKey, channelKey)
         sampleGroupCount = sampleGroupCount + 1
     end
 
-    -- 丢掉窗口外的样本
-    local kept = {}
-    for i = 1, #times do
-        if now - times[i] <= SAMPLE_WINDOW then
-            kept[#kept + 1] = times[i]
+    -- 丢掉窗口外的样本（原地压缩，不新建表）
+    local count = #times
+    local kept = 0
+    for i = 1, count do
+        local sampled = times[i]
+        if now - sampled <= SAMPLE_WINDOW then
+            kept = kept + 1
+            times[kept] = sampled
         end
     end
-    times = kept
-    times[#times + 1] = now
-    -- 只保留最近 SAMPLE_LIMIT 个样本
-    while #times > SAMPLE_LIMIT do
-        table.remove(times, 1)
+    for i = kept + 1, count do
+        times[i] = nil
     end
-    samples[key] = times
+    kept = kept + 1
+    times[kept] = now
+    -- 只保留最近 SAMPLE_LIMIT 个样本
+    while kept > SAMPLE_LIMIT do
+        table.remove(times, 1)
+        kept = kept - 1
+    end
 
     if sampleGroupCount > MAX_SAMPLE_GROUPS then
         sampleGroupCount = evictOldest(samples, MAX_SAMPLE_GROUPS * 3 / 4,

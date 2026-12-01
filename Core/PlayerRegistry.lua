@@ -28,12 +28,14 @@ local MAX_PLAYERS = 500
 -- 每个玩家最多保留的历史名字数（改名前用过的名字）。
 local MAX_ALIASES = 6
 
+-- 去掉首尾空白。热路径上每条消息要规范化好几次名字，
+-- 用一次 string.find 完成（比 gsub 少一趟替换流程），命中整串时不产生新字符串。
 local function trim(text)
     if type(text) ~= "string" then
         return nil
     end
-    local trimmed = string.gsub(text, "^%s*(.-)%s*$", "%1")
-    if trimmed == "" then
+    local _, _, trimmed = string.find(text, "^%s*(.-)%s*$")
+    if trimmed == nil or trimmed == "" then
         return nil
     end
     return trimmed
@@ -78,7 +80,9 @@ end
 
 -- 登记一次观测到的玩家：更新名字、记住别名、刷新最后出现时间。
 -- 返回 pid 与登记记录；无法确定身份时返回 nil。
-function PlayerRegistry.Touch(db, guid, fullName, shortName, now)
+-- pid 可由调用方传入：调用方通常已经算过一次（聊天过滤里就是），
+-- 传进来可以省掉一次重复的规范化。
+function PlayerRegistry.Touch(db, guid, fullName, shortName, now, pid)
     if type(db) ~= "table" then
         return nil
     end
@@ -86,10 +90,15 @@ function PlayerRegistry.Touch(db, guid, fullName, shortName, now)
     if not full then
         return nil
     end
-    local pid = PlayerRegistry.PlayerId(guid, full)
-    if not pid then
+    local trimmedGuid = trim(guid)
+    local resolvedPid = pid
+    if not resolvedPid then
+        resolvedPid = PlayerRegistry.PlayerId(trimmedGuid, full)
+    end
+    if not resolvedPid then
         return nil
     end
+    pid = resolvedPid
     db.players = type(db.players) == "table" and db.players or {}
     db.playerNames = type(db.playerNames) == "table" and db.playerNames or {}
 
@@ -103,7 +112,6 @@ function PlayerRegistry.Touch(db, guid, fullName, shortName, now)
         record.aliases = {}
     end
 
-    local trimmedGuid = trim(guid)
     if trimmedGuid then
         record.guid = trimmedGuid
     end
@@ -290,21 +298,24 @@ end
 -- 当前名字，加上他用过的历史名字（改名后旧记录就落在其中）。
 function PlayerRegistry.LegacyScoreKeys(db, pid, fullName)
     local keys = {}
-    local seen = {}
-    local function add(text)
-        if type(text) == "string" and text ~= "" then
-            local lowered = string.lower(text)
-            if not seen[lowered] then
-                seen[lowered] = true
-                keys[#keys + 1] = lowered
-            end
-        end
+    if type(fullName) == "string" and fullName ~= "" then
+        keys[1] = string.lower(fullName)
     end
-    add(fullName)
     local record = PlayerRegistry.Get(db, pid)
     if record then
-        for _, alias in ipairs(record.aliases or {}) do
-            add(alias)
+        local aliases = record.aliases
+        if type(aliases) == "table" then
+            for i = 1, #aliases do
+                local alias = aliases[i]
+                if type(alias) == "string" and alias ~= "" then
+                    local lowered = string.lower(alias)
+                    -- 别名之间互不重复（Touch 保证），只需跳过与当前全名相同的那一个。
+                    -- 即使存档里有重复别名也不影响结果：合并后旧记录会被删掉。
+                    if lowered ~= keys[1] then
+                        keys[#keys + 1] = lowered
+                    end
+                end
+            end
         end
     end
     return keys

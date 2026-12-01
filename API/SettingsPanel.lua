@@ -358,6 +358,8 @@ local function rebuildKeywords(current)
             end
             local value = db()
             value.keywords[text] = value.keywords[text] or { type = "包含", builtin = false }
+            -- 词表变了：让热路径重编关键词匹配器
+            ns.Storage.BumpKeywordsVersion(value)
             list.editBox:SetText("")
             SettingsPanel.RebuildLists()
         end
@@ -395,6 +397,8 @@ local function rebuildKeywords(current)
                         value.removedBuiltin[name] = true
                     end
                     value.keywords[name] = nil
+                    -- 词表变了：让热路径重编关键词匹配器
+                    ns.Storage.BumpKeywordsVersion(value)
                     SettingsPanel.RebuildLists()
                 end,
             })

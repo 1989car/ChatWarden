@@ -22,6 +22,29 @@ local function normalizeKey(key)
     return trimmed
 end
 
+-- 直接查名单原始表：热路径上每条消息都要问一次「这个玩家在名单里吗」。
+--
+-- 旧实现是每条消息 Blacklist.New(db.blacklist)，逐条 trim、逐条建表，
+-- 在 60 条黑名单 + 30 条白名单时是每条消息几百微秒的最大头。
+-- 这里改成直接查表，O(1)。
+--
+-- 语义与快照版 Contains 完全一致：只要键存在就算命中（值是 false 也算命中）。
+-- 前提是名单键已归一（去首尾空白）：写入侧用的都是玩家唯一键
+-- （PlayerRegistry.PlayerId / NameId），本身就是去好空白的；
+-- 手改过的配置由 Storage.EnsureDefaults 在加载时统一归一。
+function Blacklist.Contains(listTable, pid, fallbackPid)
+    if type(listTable) ~= "table" then
+        return false
+    end
+    if pid ~= nil and listTable[pid] ~= nil then
+        return true
+    end
+    if fallbackPid ~= nil and listTable[fallbackPid] ~= nil then
+        return true
+    end
+    return false
+end
+
 function Blacklist.New(listTable)
     local self = {
         entries = {},
