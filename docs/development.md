@@ -74,6 +74,20 @@ Get-Item 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\Ch
 
 改 Lua 后用 `/reload` 走的是客户端的重载路径：它会重建插件命名空间并完整初始化，比单文件热载更干净。
 
+### 热载时出现「设置变量重复注册」属正常现象
+
+用 WoWBridge 之类的工具把插件热载进正在运行的游戏时，控制台会出现：
+
+```
+Setting variable 'CHATWARDEN_enabled' was previously registered.
+...
+attempt to call a nil value        -- 紧接着的连带报错
+```
+
+原因是暴雪设置面板的设置变量名在**一次 UI 会话内只能注册一次**（`Blizzard_Settings_Shared/Blizzard_SettingsPanel.lua` 里模块级的 `reservedVariables`），而热载等于把插件再执行一遍，于是第二次注册同名变量就报错，后面依赖该设置的控件拿到 `nil` 再连着报错。
+
+这只影响热载调试循环本身：正常游戏、`/reload` 重载、插件重启都不受影响。排查时以 `/reload` 之后的实际行为为准，不要被热载的报错带偏。
+
 ### 移除
 
 只删联接、保留仓库文件：
