@@ -15,10 +15,17 @@ local L = ns.Locale
 local category = nil
 
 local ROW_HEIGHT = 26
-local CONTENT_WIDTH = 560
--- 行内列宽：名称 200 + 右侧信息 150 + 两个按钮（44+64）与一处 4px 间距 = 462，不超过 560
-local LABEL_WIDTH = 200
-local RIGHT_WIDTH = 150
+-- 画布子分类由暴雪拉伸到 settingsCanvas（默认 665px 宽），
+-- 滚动区右边再留 32px 给滚动条，所以列表可视宽度约 633px。
+-- 这里是兜底值：面板还没测量到宽度时先按它排。
+local CONTENT_WIDTH = 633
+-- 名字列宽度：按列表里最长的名字测量，超出上限就截断成「…」。
+local LABEL_WIDTH_MAX = 150
+local LABEL_WIDTH_MIN = 40
+-- 中间列（分值 + 触发理由）的最小宽度：名字列太长时先给它让位。
+local MIDDLE_WIDTH_MIN = 140
+-- 名字列与中间列之间、中间列与按钮组之间的间距
+local COLUMN_GAP = 8
 local BUTTON_WIDTH_TEXT = 44     -- 删除
 -- 「黑名单」是三字文案，44px 的宽度在简中客户端的 ARKai_T 15px 字体下会溢出。
 local BUTTON_WIDTH_ACTION = 64   -- 黑名单
@@ -185,6 +192,20 @@ local function createRowButton(row, text, width)
     return button
 end
 
+-- 文本测量：用一块隐藏的 FontString 量出文字的自然宽度（不换行）。
+local textMeasurers = {}
+local function measureText(text, template)
+    local fs = textMeasurers[template]
+    if not fs then
+        fs = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY", template)
+        fs:Hide()
+        textMeasurers[template] = fs
+    end
+    fs:SetWordWrap(false)
+    fs:SetText(text or "")
+    return fs:GetStringWidth()
+end
+
 -- 行对象按序号复用，避免每次重建列表都新增 Frame
 local function acquireRow(list, index)
     local row = list.rows[index]
@@ -193,17 +214,24 @@ local function acquireRow(list, index)
     end
 
     row = CreateFrame("Frame", nil, list.content)
-    row:SetSize(CONTENT_WIDTH, ROW_HEIGHT)
+    row:SetHeight(ROW_HEIGHT)
+    -- 行宽跟随内容宽度：左右各锚一条，列表可视宽度变了行也跟着变。
+    row:SetPoint("TOPLEFT", list.content, "TOPLEFT", 0, 0)
+    row:SetPoint("TOPRIGHT", list.content, "TOPRIGHT", 0, 0)
 
     local label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("LEFT", row, "LEFT", 0, 0)
-    label:SetWidth(LABEL_WIDTH)
     label:SetJustifyH("LEFT")
+    -- 单行显示：放不下时引擎自己截断成「…」。
+    -- 不这么设的话长文字会换行，26px 的行高压不住第二行，字会叠到下一行上。
+    label:SetWordWrap(true)
+    label:SetMaxLines(1)
 
     local right = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    right:SetPoint("LEFT", label, "RIGHT", 10, 0)
-    right:SetWidth(RIGHT_WIDTH)
+    right:SetPoint("LEFT", label, "RIGHT", COLUMN_GAP, 0)
     right:SetJustifyH("LEFT")
+    right:SetWordWrap(true)
+    right:SetMaxLines(1)
 
     -- 按钮在行右侧从右往左依次为：删除、黑名单。
     -- 关键词与白名单列表只用到「删除」，其余由 placeRow 隐藏。
@@ -228,7 +256,16 @@ local ROW_BUTTONS = { "remove", "blacklist" }
 -- 未提供回调的按钮一律隐藏，这样同一套行对象能同时服务三个列表。
 local function placeRow(list, index, text, rightText, actions)
     local row = acquireRow(list, index)
-    row.label:SetText(text)
+    local layout = list.layout
+    row.label:SetWidth(layout.labelWidth)
+    row.right:SetWidth(layout.middleWidth)
+    -- 每次渲染都重申「单行」：行对象是复用的，规则写在渲染里才不会因为
+    -- 换了代码而保留旧的换行行为。
+    row.label:SetWordWrap(true)
+    row.label:SetMaxLines(1)
+    row.right:SetWordWrap(true)
+    row.right:SetMaxLines(1)
+    row.label:SetText(text or "")
     row.right:SetText(rightText or "")
 
     actions = actions or {}
@@ -245,8 +282,79 @@ local function placeRow(list, index, text, rightText, actions)
 
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", list.content, "TOPLEFT", 0, -((index - 1) * ROW_HEIGHT))
+    row:SetPoint("TOPRIGHT", list.content, "TOPRIGHT", 0, -((index - 1) * ROW_HEIGHT))
     row:Show()
     return row
+end
+
+-- 一批行的排版：
+--   名字列 | 中间列（分值 + 触发理由） | 按钮组
+-- 名字列按本批最长的名字测量（封顶 LABEL_WIDTH_MAX），
+-- 中间列拿走剩下的全部空间，按钮组永远贴在行的最右端。
+-- rows = { { text = 名字, rightText = 中间信息, actions = { remove = fn, blacklist = fn } } }
+local function renderRows(list, rows)
+    -- 列表可视宽度：滚动区宽度（滚动条在滚动区外侧 6px 处，不占内容宽度）。
+    local width = list.scroll:GetWidth()
+    if not width or width < 1 then
+        width = CONTENT_WIDTH
+    end
+    width = math.floor(width)
+    list.content:SetWidth(width)
+
+    -- 按钮组宽度：这一批里出现过的按钮都算上，同一批的行保持一致。
+    local buttonsWidth = 0
+    for i = 1, #rows do
+        local actions = rows[i].actions
+        if actions then
+            local w = 0
+            if actions.remove then
+                w = w + BUTTON_WIDTH_TEXT
+            end
+            if actions.blacklist then
+                if w > 0 then
+                    w = w + BUTTON_GAP
+                end
+                w = w + BUTTON_WIDTH_ACTION
+            end
+            if w > buttonsWidth then
+                buttonsWidth = w
+            end
+        end
+    end
+
+    -- 名字列：取最长名字的宽度，留 4px 余量后封顶
+    local labelWidth = 0
+    for i = 1, #rows do
+        local w = measureText(rows[i].text, "GameFontNormal")
+        if w > labelWidth then
+            labelWidth = w
+        end
+    end
+    labelWidth = math.min(labelWidth + 4, LABEL_WIDTH_MAX)
+
+    -- 名字列与中间列一起分剩下的宽度；中间列不能窄于 MIDDLE_WIDTH_MIN。
+    local available = width - (2 * COLUMN_GAP) - buttonsWidth
+    local maxLabelWidth = available - MIDDLE_WIDTH_MIN
+    if labelWidth > maxLabelWidth then
+        labelWidth = maxLabelWidth
+    end
+    if labelWidth < LABEL_WIDTH_MIN then
+        labelWidth = LABEL_WIDTH_MIN
+    end
+    local middleWidth = available - labelWidth
+    if middleWidth < 0 then
+        middleWidth = 0
+    end
+
+    list.layout = {
+        labelWidth = labelWidth,
+        middleWidth = middleWidth,
+    }
+
+    for i = 1, #rows do
+        local row = rows[i]
+        placeRow(list, i, row.text, row.rightText, row.actions)
+    end
 end
 
 local function finishRows(list, count, emptyMessage)
@@ -639,7 +747,8 @@ local function rebuildKeywords(current)
     end
     table.sort(names)
 
-    for i, name in ipairs(names) do
+    local rows = {}
+    for _, name in ipairs(names) do
         local entry = current.keywords[name]
         if type(entry) == "table" then
             -- 右侧显示「匹配模式 · 拦截」，内置词再追加标记。
@@ -649,21 +758,26 @@ local function rebuildKeywords(current)
                 rightText = rightText .. L.LIST_KEYWORD_BUILTIN_SUFFIX
             end
 
-            placeRow(list, i, name, rightText, {
-                remove = function()
-                    local value = db()
-                    if entry.builtin then
-                        value.removedBuiltin[name] = true
-                    end
-                    value.keywords[name] = nil
-                    -- 词表变了：让热路径重编关键词匹配器
-                    ns.Storage.BumpKeywordsVersion(value)
-                    SettingsPanel.RebuildLists()
-                end,
-            })
+            rows[#rows + 1] = {
+                text = name,
+                rightText = rightText,
+                actions = {
+                    remove = function()
+                        local value = db()
+                        if entry.builtin then
+                            value.removedBuiltin[name] = true
+                        end
+                        value.keywords[name] = nil
+                        -- 词表变了：让热路径重编关键词匹配器
+                        ns.Storage.BumpKeywordsVersion(value)
+                        SettingsPanel.RebuildLists()
+                    end,
+                },
+            }
         end
     end
-    finishRows(list, #names, L.LIST_EMPTY_KEYWORDS)
+    renderRows(list, rows)
+    finishRows(list, #rows, L.LIST_EMPTY_KEYWORDS)
 end
 
 local function rebuildScores(current)
@@ -682,7 +796,8 @@ local function rebuildScores(current)
     end
 
     local entries = ns.ScoreStore.GetVisibleList(current, ns.ChatHook.Now())
-    for i, item in ipairs(entries) do
+    local rows = {}
+    for _, item in ipairs(entries) do
         local reasonNames = {}
         for kind in pairs(item.reasons or {}) do
             reasonNames[#reasonNames + 1] = L.SIGNAL_NAMES[kind] or kind
@@ -693,25 +808,30 @@ local function rebuildScores(current)
         if #reasonNames > 0 then
             rightText = rightText .. "  " .. string.format(L.LIST_REASON_FORMAT, table.concat(reasonNames, "、"))
         end
-        placeRow(list, i, item.name, rightText, {
-            remove = function()
-                local value = db()
-                value.scores[item.key] = nil
-                SettingsPanel.RebuildLists()
-            end,
-            blacklist = function()
-                local value = db()
-                value.blacklist[item.key] = {
-                    name = item.name,
-                    fullName = item.name,
-                    guid = guidOf(value, item.key),
-                    addedAt = ns.ChatHook.Now(),
-                }
-                SettingsPanel.RebuildLists()
-            end,
-        })
+        rows[#rows + 1] = {
+            text = item.name,
+            rightText = rightText,
+            actions = {
+                remove = function()
+                    local value = db()
+                    value.scores[item.key] = nil
+                    SettingsPanel.RebuildLists()
+                end,
+                blacklist = function()
+                    local value = db()
+                    value.blacklist[item.key] = {
+                        name = item.name,
+                        fullName = item.name,
+                        guid = guidOf(value, item.key),
+                        addedAt = ns.ChatHook.Now(),
+                    }
+                    SettingsPanel.RebuildLists()
+                end,
+            },
+        }
     end
-    finishRows(list, #entries, L.LIST_EMPTY_SCORES)
+    renderRows(list, rows)
+    finishRows(list, #rows, L.LIST_EMPTY_SCORES)
 end
 
 local function rebuildBlacklist(current)
@@ -756,18 +876,23 @@ local function rebuildBlacklist(current)
     end
 
     local entries = ns.Blacklist.New(current.blacklist):List()
-    for i, entry in ipairs(entries) do
+    local rows = {}
+    for _, entry in ipairs(entries) do
         -- 右侧说明这条记录绑定的是身份（GUID）还是仅仅一个名字。
-        placeRow(list, i, entry.fullName or entry.name,
-            entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME, {
-            remove = function()
-                local value = db()
-                value.blacklist[entry.key] = nil
-                SettingsPanel.RebuildLists()
-            end,
-        })
+        rows[#rows + 1] = {
+            text = entry.fullName or entry.name,
+            rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
+            actions = {
+                remove = function()
+                    local value = db()
+                    value.blacklist[entry.key] = nil
+                    SettingsPanel.RebuildLists()
+                end,
+            },
+        }
     end
-    finishRows(list, #entries, L.LIST_EMPTY_BLACKLIST)
+    renderRows(list, rows)
+    finishRows(list, #rows, L.LIST_EMPTY_BLACKLIST)
 end
 
 -- 白名单与黑名单同规则：只认精确身份。
@@ -812,17 +937,22 @@ local function rebuildWhitelist(current)
     end
 
     local entries = ns.Blacklist.New(current.whitelist or {}):List()
-    for i, entry in ipairs(entries) do
-        placeRow(list, i, entry.fullName or entry.name,
-            entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME, {
-            remove = function()
-                local value = db()
-                value.whitelist[entry.key] = nil
-                SettingsPanel.RebuildLists()
-            end,
-        })
+    local rows = {}
+    for _, entry in ipairs(entries) do
+        rows[#rows + 1] = {
+            text = entry.fullName or entry.name,
+            rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
+            actions = {
+                remove = function()
+                    local value = db()
+                    value.whitelist[entry.key] = nil
+                    SettingsPanel.RebuildLists()
+                end,
+            },
+        }
     end
-    finishRows(list, #entries, L.LIST_EMPTY_WHITELIST)
+    renderRows(list, rows)
+    finishRows(list, #rows, L.LIST_EMPTY_WHITELIST)
 end
 
 function SettingsPanel.RebuildLists()
