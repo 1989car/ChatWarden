@@ -1,0 +1,263 @@
+-- 覆盖设置面板「过滤信息」子分类用到的纯逻辑：
+-- 原因计数、最近记录预览、预览行数据与颜色、UTF-8 截断。
+-- 这些都在 API/FilteredTab.lua 里，控件怎么摆不在测试范围内。
+local H = require("tests.harness")
+
+local db = nil
+
+-- 载入真实的界面文本与 FilteredTab，返回它挂在 ns 上的模块表
+local function makeTab(log, settings)
+    db = {
+        settings = settings or { logLimit = 200, filteredTabEnabled = true },
+        filteredLog = log or {},
+    }
+    local ns = {
+        Storage = {
+            GetDB = function() return db end,
+            EnsureDefaults = function() end,
+        },
+        ChatHook = { Now = function() return 1000000 end },
+    }
+    H.loadModuleWithNS("API/Locale.lua", ns)
+    H.loadModuleWithNS("API/FilteredTab.lua", ns)
+    return ns.FilteredTab, ns.Locale
+end
+
+-- 造一条存档记录
+local function entry(reasonKey, reason, sender, text, timeText)
+    return {
+        time = 1000000,
+        timeText = timeText or "12:34:56",
+        reasonKey = reasonKey,
+        channel = "general",
+        sender = sender or "张三",
+        text = text or "消息内容",
+        reason = reason or reasonKey,
+    }
+end
+
+-- ---------- 原因种类与界面文本的一致性 ----------
+
+local function testReasonKeysCoverAllFiveCauses()
+    local tab = makeTab()
+    local expected = { "keyword", "score", "blacklist", "duplicate", "interval" }
+
+    H.assertEqual(#tab.REASON_KEYS, 5, "原因种类应为 5 类")
+    for index = 1, #expected do
+        H.assertEqual(tab.REASON_KEYS[index], expected[index],
+            "第 " .. index .. " 类原因应为 " .. expected[index])
+    end
+end
+
+local function testEveryReasonHasLabelDescAndColor()
+    local tab, L = makeTab()
+    for index = 1, #tab.REASON_KEYS do
+        local key = tab.REASON_KEYS[index]
+        H.assertNotNil(L.REASON_LABEL[key], key .. " 应有界面名称")
+        H.assertNotNil(L.REASON_DESC[key], key .. " 应有图例说明")
+        local color = tab.REASON_COLORS[key]
+        H.assertNotNil(color, key .. " 应有颜色")
+        H.assertEqual(#color, 10, key .. " 的颜色串应是 |cff 加 6 位十六进制")
+        H.assertEqual(string.sub(color, 1, 4), "|cff", key .. " 的颜色串应以 |cff 开头")
+    end
+end
+
+local function testReasonColorMatchesChatLogColor()
+    -- 聊天窗口里写进日志的颜色与图例色块必须一致，
+    -- 否则玩家按颜色对不上记录。
+    local tab = makeTab()
+    H.assertEqual(tab.REASON_COLORS.keyword, "|cffffd100", "关键词应为黄色")
+    H.assertEqual(tab.REASON_COLORS.score, "|cffff8000", "评分应为橙色")
+    H.assertEqual(tab.REASON_COLORS.blacklist, "|cffff4040", "黑名单应为红色")
+    H.assertEqual(tab.REASON_COLORS.duplicate, "|cff40c0ff", "重复消息应为蓝色")
+    H.assertEqual(tab.REASON_COLORS.interval, "|cffa335ee", "间隔过短应为紫色")
+end
+
+local function testGetReasonRgbReturnsNormalizedComponents()
+    local tab = makeTab()
+    local red, green, blue = tab.GetReasonRGB("keyword")
+    H.assertNear(red, 1.0, 0.001, "关键词的红色分量应为 1")
+    H.assertNear(green, 209 / 255, 0.001, "关键词的绿色分量应与色串一致")
+    H.assertNear(blue, 0.0, 0.001, "关键词的蓝色分量应为 0")
+    H.assertNil(tab.GetReasonRGB("不存在的原因"), "未知原因应返回 nil")
+end
+
+-- ---------- 原因计数 ----------
+
+local function testCountByReasonCountsEachCause()
+    local tab = makeTab({
+        entry("keyword", "关键词:广告", "甲", "a"),
+        entry("keyword", "关键词:广告", "乙", "b"),
+        entry("score", "分值 30.0 ≥ 20", "丙", "c"),
+        entry("blacklist", "黑名单", "丁", "d"),
+    })
+    local counts = tab.CountByReason()
+
+    H.assertEqual(counts.keyword, 2, "关键词命中 2 次")
+    H.assertEqual(counts.score, 1, "评分超阈值 1 次")
+    H.assertEqual(counts.blacklist, 1, "黑名单 1 次")
+    H.assertNil(counts.duplicate, "没有重复消息时不应出现该键")
+    H.assertNil(counts.interval, "没有间隔过短时不应出现该键")
+end
+
+local function testCountByReasonIgnoresEntriesWithoutKey()
+    local tab = makeTab({
+        entry("keyword", "关键词:广告", "甲", "a"),
+        { time = 1, timeText = "00:00:01", sender = "乙", text = "b" },
+    })
+    local counts = tab.CountByReason()
+
+    H.assertEqual(counts.keyword, 1, "只统计有 reasonKey 的记录")
+    local total = 0
+    for _, value in pairs(counts) do
+        total = total + value
+    end
+    H.assertEqual(total, 1, "没有 reasonKey 的记录不应计入任何一类")
+end
+
+local function testCountByReasonOnEmptyLog()
+    local tab = makeTab({})
+    local counts = tab.CountByReason()
+    H.assertEqual(next(counts), nil, "空存档不应有任何计数")
+end
+
+-- ---------- 最近记录 ----------
+
+local function testGetRecentReturnsNewestFirst()
+    local tab = makeTab({
+        entry("keyword", "关键词:广告", "甲", "第一条"),
+        entry("score", "分值 30.0 ≥ 20", "乙", "第二条"),
+        entry("blacklist", "黑名单", "丙", "第三条"),
+    })
+    local recent = tab.GetRecent(10)
+
+    H.assertEqual(#recent, 3, "应返回全部三条")
+    H.assertEqual(recent[1].text, "第三条", "最新的应排在最前")
+    H.assertEqual(recent[2].text, "第二条", "次新的排在第二")
+    H.assertEqual(recent[3].text, "第一条", "最旧的排在最后")
+end
+
+local function testGetRecentRespectsLimit()
+    local log = {}
+    for index = 1, 10 do
+        log[index] = entry("keyword", "关键词:广告", "甲", "第" .. index .. "条")
+    end
+    local tab = makeTab(log)
+    local recent = tab.GetRecent(3)
+
+    H.assertEqual(#recent, 3, "应只返回最近 3 条")
+    H.assertEqual(recent[1].text, "第10条", "应从最新一条开始")
+    H.assertEqual(recent[3].text, "第8条", "第 3 条应是第 8 条记录")
+end
+
+local function testGetRecentOnEmptyLog()
+    local tab = makeTab({})
+    H.assertEqual(#tab.GetRecent(10), 0, "空存档的预览应为空")
+end
+
+-- ---------- 预览行数据 ----------
+
+local function testBuildPreviewProvidesMetaAndText()
+    local tab, L = makeTab({
+        entry("keyword", "关键词:广告", "张三", "内容甲", "10:11:12"),
+    })
+    local rows, total = tab.BuildPreview(50, 12, 40)
+
+    H.assertEqual(total, 1, "存档总数应为 1")
+    H.assertEqual(#rows, 1, "应生成一行预览")
+    H.assertEqual(rows[1].timeText, "10:11:12", "预览行应带时间")
+    H.assertEqual(rows[1].reason, "关键词:广告", "预览行应带原因文本")
+    H.assertEqual(rows[1].sender, "张三", "预览行应带发送者")
+    H.assertEqual(rows[1].text, "内容甲", "预览行应带消息内容")
+    H.assertEqual(rows[1].color, tab.REASON_COLORS.keyword, "预览行应带原因颜色")
+end
+
+local function testBuildPreviewTruncatesLongText()
+    local longText = string.rep("字", 80)
+    local tab = makeTab({
+        entry("score", "分值 30.0 ≥ 20", "张三", longText),
+    })
+    local rows = tab.BuildPreview(50, 12, 40)
+
+    -- 截断按「字」算：一个汉字 3 字节，40 个字是 120 字节，加省略号 3 字节
+    H.assertEqual(#rows[1].text, 40 * 3 + 3, "超长内容应截断到 40 字并加省略号")
+    H.assertEqual(string.sub(rows[1].text, -3), "…", "截断后应带省略号")
+end
+
+local function testBuildPreviewUsesReasonKeyWhenReasonMissing()
+    local tab = makeTab({
+        { time = 1, timeText = "10:11:12", reasonKey = "interval", sender = "乙", text = "x" },
+    })
+    local rows = tab.BuildPreview(50, 12, 40)
+
+    H.assertEqual(rows[1].reason, "interval", "没有原因文本时应退回用 reasonKey")
+    H.assertEqual(rows[1].color, tab.REASON_COLORS.interval, "颜色仍按 reasonKey 取")
+end
+
+local function testBuildPreviewKeepsNewestFirst()
+    local tab = makeTab({
+        entry("keyword", "关键词:广告", "甲", "旧"),
+        entry("keyword", "关键词:广告", "乙", "新"),
+    })
+    local rows = tab.BuildPreview(50, 12, 40)
+
+    H.assertEqual(rows[1].text, "新", "预览应把最新的排在第一行")
+    H.assertEqual(rows[2].text, "旧", "较旧的排在第二行")
+end
+
+-- ---------- UTF-8 截断 ----------
+
+local function testTruncateCharsCountsChineseAsOneChar()
+    local tab = makeTab()
+    local text = string.rep("中", 10)
+
+    H.assertEqual(tab.TruncateChars(text, 10), text, "刚好等于上限时不应截断")
+    local cut = tab.TruncateChars(text, 5)
+    H.assertEqual(#cut, 5 * 3 + 3, "应保留 5 个汉字加省略号（3 字节）")
+    H.assertEqual(string.sub(cut, -3), "…", "截断后应带省略号")
+end
+
+local function testTruncateCharsHandlesAscii()
+    local tab = makeTab()
+    H.assertEqual(tab.TruncateChars("abcdef", 3), "abc…", "英文按字符截断")
+    H.assertEqual(tab.TruncateChars("abc", 10), "abc", "未超长时原样返回")
+end
+
+local function testTruncateCharsOnNonString()
+    local tab = makeTab()
+    H.assertEqual(tab.TruncateChars(nil, 10), "", "nil 应返回空串")
+    H.assertEqual(tab.TruncateChars(123, 10), "", "非字符串应返回空串")
+end
+
+-- ---------- 清空 ----------
+
+local function testClearEmptiesStoredLog()
+    local tab = makeTab({
+        entry("keyword", "关键词:广告", "甲", "a"),
+        entry("score", "分值 30.0 ≥ 20", "乙", "b"),
+    })
+    tab.Clear()
+
+    H.assertEqual(#db.filteredLog, 0, "清空后存档里不应还有记录")
+    H.assertEqual(#tab.GetLog(), 0, "清空后取不到记录")
+    H.assertEqual(next(tab.CountByReason()), nil, "清空后各原因计数都应为 0")
+end
+
+testReasonKeysCoverAllFiveCauses()
+testEveryReasonHasLabelDescAndColor()
+testReasonColorMatchesChatLogColor()
+testGetReasonRgbReturnsNormalizedComponents()
+testCountByReasonCountsEachCause()
+testCountByReasonIgnoresEntriesWithoutKey()
+testCountByReasonOnEmptyLog()
+testGetRecentReturnsNewestFirst()
+testGetRecentRespectsLimit()
+testGetRecentOnEmptyLog()
+testBuildPreviewProvidesMetaAndText()
+testBuildPreviewTruncatesLongText()
+testBuildPreviewUsesReasonKeyWhenReasonMissing()
+testBuildPreviewKeepsNewestFirst()
+testTruncateCharsCountsChineseAsOneChar()
+testTruncateCharsHandlesAscii()
+testTruncateCharsOnNonString()
+testClearEmptiesStoredLog()

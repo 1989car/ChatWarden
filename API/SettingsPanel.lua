@@ -2,8 +2,8 @@
 --
 -- 常规项（开关 / 滑块 / 频道开关）直接注册在父分类上——
 -- 在设置菜单点击「ChatWarden」显示的就是这些内容，没有额外的「常规」子分类；
--- 过滤信息 用垂直布局的原生控件；
--- 关键词 / 自动评分 / 黑名单 / 白名单 用画布布局，画布内自建输入框与可滚动列表。
+-- 过滤信息 / 关键词 / 自动评分 / 黑名单 / 白名单 用画布布局，
+-- 画布内自建控件与可滚动列表。
 local _, ns = ...
 
 ns.SettingsPanel = ns.SettingsPanel or {}
@@ -274,6 +274,271 @@ local function createListCategory(categoryTbl, globalName, title)
     return subcategory, frame
 end
 
+-- ---------- 过滤信息子分类（画布布局） ----------
+
+-- 预览区最多显示多少条记录。存档上限由「过滤记录条数上限」滑块决定（50–500），
+-- 这里只取最近的一段，免得在面板里塞进几百行。
+local FILTERED_PREVIEW_LIMIT = 50
+local FILTERED_ROW_HEIGHT = 18
+local FILTERED_PREVIEW_ROW_HEIGHT = 16
+local FILTERED_REASON_CHARS = 12
+local FILTERED_TEXT_CHARS = 40
+
+-- 建「过滤信息」子分类的画布：统计、颜色图例、只读预览与两个按钮。
+local function buildFilteredInfoUI(frame)
+    local ui = {}
+    local keys = ns.FilteredTab.REASON_KEYS
+
+    -- 原因色块：颜色取自 FilteredTab，与聊天窗口里写的颜色同源
+    local function createSwatch(parent, key)
+        local swatch = parent:CreateTexture(nil, "ARTWORK")
+        swatch:SetSize(12, 12)
+        local red, green, blue = ns.FilteredTab.GetReasonRGB(key)
+        if red then
+            swatch:SetColorTexture(red, green, blue)
+        end
+        return swatch
+    end
+
+    -- 顶部：打开过滤信息 tab / 清空记录 / 操作反馈
+    ui.openButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    ui.openButton:SetSize(150, 22)
+    ui.openButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -8)
+    ui.openButton:SetText(L.BUTTON_OPEN_FILTERED_TAB)
+
+    ui.clearButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    ui.clearButton:SetSize(110, 22)
+    ui.clearButton:SetPoint("TOPLEFT", ui.openButton, "TOPRIGHT", 8, 0)
+    ui.clearButton:SetText(L.BUTTON_CLEAR_LOG)
+
+    ui.feedback = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ui.feedback:SetPoint("TOPLEFT", ui.clearButton, "TOPRIGHT", 10, 0)
+    ui.feedback:SetWidth(320)
+    ui.feedback:SetJustifyH("LEFT")
+    ui.feedback:SetWordWrap(true)
+    ui.feedback:SetMaxLines(1)
+    ui.feedback:SetText("")
+
+    -- 「启用过滤信息 tab」关掉时的常驻提示
+    ui.disabledHint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    ui.disabledHint:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -34)
+    ui.disabledHint:SetWidth(600)
+    ui.disabledHint:SetJustifyH("LEFT")
+    ui.disabledHint:SetMaxLines(1)
+
+    -- 统计块：每类原因各占一行，右边是条数
+    ui.statsTitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    ui.statsTitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -60)
+    ui.statsTitle:SetText(L.FILTERED_STATS_TITLE)
+
+    ui.statsRows = {}
+    for i = 1, #keys do
+        local key = keys[i]
+        local row = CreateFrame("Frame", nil, frame)
+        row:SetSize(320, FILTERED_ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -82 - ((i - 1) * FILTERED_ROW_HEIGHT))
+        local swatch = createSwatch(row, key)
+        swatch:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 3)
+        local label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        label:SetPoint("LEFT", swatch, "RIGHT", 8, 0)
+        label:SetWidth(96)
+        label:SetJustifyH("LEFT")
+        label:SetText(L.REASON_LABEL[key] or key)
+        -- 条数紧跟在原因名后面，别甩到行的另一头去
+        local count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        count:SetPoint("LEFT", label, "RIGHT", 12, 0)
+        count:SetJustifyH("LEFT")
+        ui.statsRows[key] = { row = row, count = count }
+    end
+
+    -- 图例块：色块 + 原因名 + 说明
+    ui.legendTitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    ui.legendTitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -186)
+    ui.legendTitle:SetText(L.FILTERED_LEGEND_TITLE)
+
+    ui.legendRows = {}
+    for i = 1, #keys do
+        local key = keys[i]
+        local row = CreateFrame("Frame", nil, frame)
+        row:SetSize(600, FILTERED_ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -208 - ((i - 1) * FILTERED_ROW_HEIGHT))
+        local swatch = createSwatch(row, key)
+        swatch:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 3)
+        local label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        label:SetPoint("LEFT", swatch, "RIGHT", 8, 0)
+        label:SetWidth(96)
+        label:SetJustifyH("LEFT")
+        label:SetText(L.REASON_LABEL[key] or key)
+        local desc = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        desc:SetPoint("LEFT", row, "LEFT", 130, 0)
+        desc:SetJustifyH("LEFT")
+        desc:SetText(L.REASON_DESC[key] or "")
+        ui.legendRows[key] = row
+    end
+
+    -- 预览块：只读列表，最新的在最上面
+    ui.previewTitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    ui.previewTitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -314)
+    ui.previewTitle:SetText(L.FILTERED_PREVIEW_TITLE)
+
+    ui.previewSummary = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ui.previewSummary:SetPoint("LEFT", ui.previewTitle, "RIGHT", 12, 0)
+    ui.previewSummary:SetJustifyH("LEFT")
+
+    ui.previewScroll = CreateFrame("ScrollFrame", "ChatWardenFilteredPreviewScroll", frame, "UIPanelScrollFrameTemplate")
+    ui.previewScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -338)
+    ui.previewScroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -32, 20)
+
+    ui.previewContent = CreateFrame("Frame", "ChatWardenFilteredPreviewContent", ui.previewScroll)
+    ui.previewContent:SetSize(CONTENT_WIDTH, 1)
+    ui.previewScroll:SetScrollChild(ui.previewContent)
+
+    ui.previewEmpty = ui.previewContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    ui.previewEmpty:SetPoint("TOPLEFT", ui.previewContent, "TOPLEFT", 0, 0)
+    ui.previewEmpty:SetText(L.FILTERED_PREVIEW_EMPTY)
+
+    ui.previewRows = {}
+
+    -- 操作反馈文字：按钮点了给一句话说明，过一会儿自动收回
+    local feedbackToken = 0
+    local function showFeedback(text, seconds)
+        feedbackToken = feedbackToken + 1
+        local token = feedbackToken
+        ui.feedback:SetText(text)
+        if seconds and C_Timer and C_Timer.After then
+            C_Timer.After(seconds, function()
+                if token == feedbackToken then
+                    ui.feedback:SetText("")
+                end
+            end)
+        end
+    end
+    ui.showFeedback = showFeedback
+
+    -- 「打开过滤信息 tab」：点了必定打开，不会把已经开着的窗口关掉
+    ui.openButton:SetScript("OnClick", function()
+        if ns.FilteredTab.Open() then
+            showFeedback(L.FILTERED_TAB_OPENED_HINT, 6)
+        else
+            showFeedback(L.FILTERED_TAB_OPEN_FAILED, 6)
+        end
+    end)
+
+    -- 「清空记录」：两步确认。第一次点只把按钮变成「确认清空？」，
+    -- 5 秒内再点一次才真的清空，避免手滑把记录一次抹掉。
+    local clearArmed = false
+    local clearToken = 0
+    local function disarmClear()
+        clearArmed = false
+        clearToken = clearToken + 1
+        ui.clearButton:SetText(L.BUTTON_CLEAR_LOG)
+    end
+    ui.clearButton:SetScript("OnClick", function()
+        if not clearArmed then
+            clearArmed = true
+            clearToken = clearToken + 1
+            local token = clearToken
+            ui.clearButton:SetText(L.BUTTON_CLEAR_LOG_CONFIRM)
+            showFeedback(string.format(L.FILTERED_CLEAR_HINT, L.BUTTON_CLEAR_LOG_CONFIRM))
+            if C_Timer and C_Timer.After then
+                C_Timer.After(5, function()
+                    if token == clearToken then
+                        disarmClear()
+                        ui.feedback:SetText("")
+                    end
+                end)
+            end
+            return
+        end
+
+        disarmClear()
+        ns.FilteredTab.Clear()
+        SettingsPanel.RebuildFilteredInfo()
+        showFeedback(L.FILTERED_CLEAR_DONE, 6)
+    end)
+
+    return ui
+end
+
+-- 建「过滤信息」子分类：画布里放统计、颜色图例、只读预览与两个按钮。
+local function createFilteredInfoCategory(categoryTbl, globalName, title)
+    local frame = CreateFrame("Frame", globalName, UIParent)
+    frame:SetSize(600, 420)
+    frame.OnRefresh = function()
+        SettingsPanel.RebuildFilteredInfo()
+    end
+    local subcategory = Settings.RegisterCanvasLayoutSubcategory(categoryTbl, frame, title)
+    SettingsPanel.filteredInfo = buildFilteredInfoUI(frame)
+    return subcategory, frame
+end
+
+-- 刷新「过滤信息」子分类：统计条数、预览列表与状态提示。
+function SettingsPanel.RebuildFilteredInfo()
+    local ui = SettingsPanel.filteredInfo
+    if not ui then
+        return
+    end
+
+    local counts = ns.FilteredTab.CountByReason()
+    for key, row in pairs(ui.statsRows) do
+        row.count:SetText(tostring(counts[key] or 0))
+    end
+
+    -- 预览数据由 FilteredTab 生成（最新的在前），这里只负责摆控件
+    local rows, total = ns.FilteredTab.BuildPreview(FILTERED_PREVIEW_LIMIT,
+        FILTERED_REASON_CHARS, FILTERED_TEXT_CHARS)
+    local shown = #rows
+    for index = 1, shown do
+        local data = rows[index]
+        local row = ui.previewRows[index]
+        if not row then
+            row = CreateFrame("Frame", nil, ui.previewContent)
+            row:SetSize(CONTENT_WIDTH, FILTERED_PREVIEW_ROW_HEIGHT)
+            local meta = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            meta:SetPoint("LEFT", row, "LEFT", 0, 0)
+            meta:SetWidth(250)
+            meta:SetJustifyH("LEFT")
+            meta:SetWordWrap(true)
+            meta:SetMaxLines(1)
+            local text = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            text:SetPoint("LEFT", meta, "RIGHT", 8, 0)
+            text:SetWidth(CONTENT_WIDTH - 258)
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(true)
+            text:SetMaxLines(1)
+            row.meta = meta
+            row.text = text
+            ui.previewRows[index] = row
+        end
+
+        row.meta:SetText(string.format(L.FILTERED_PREVIEW_META_FORMAT,
+            data.timeText, data.color .. data.reason .. "|r", data.sender))
+        row.text:SetText(data.text)
+
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", ui.previewContent, "TOPLEFT", 0, -((index - 1) * FILTERED_PREVIEW_ROW_HEIGHT))
+        row:Show()
+    end
+    for index = shown + 1, #ui.previewRows do
+        ui.previewRows[index]:Hide()
+    end
+
+    ui.previewContent:SetHeight(math.max(shown * FILTERED_PREVIEW_ROW_HEIGHT, 1))
+    if shown == 0 then
+        ui.previewEmpty:Show()
+    else
+        ui.previewEmpty:Hide()
+    end
+    ui.previewSummary:SetText(string.format(L.FILTERED_PREVIEW_SUMMARY, shown, total))
+
+    -- 「启用过滤信息 tab」关掉时，提示玩家为什么没有新记录
+    if db().settings.filteredTabEnabled then
+        ui.disabledHint:SetText("")
+    else
+        ui.disabledHint:SetText(L.FILTERED_DISABLED_HINT)
+    end
+end
+
 -- ---------- 注册 ----------
 
 function SettingsPanel.Register()
@@ -307,15 +572,9 @@ function SettingsPanel.Register()
     registerChannelToggle(category, "yell", L.CHANNEL_YELL)
     registerChannelToggle(category, "whisper", L.CHANNEL_WHISPER)
 
-    -- 子分类：过滤信息
-    local filtered = Settings.RegisterVerticalLayoutSubcategory(category, L.CATEGORY_FILTERED)
-    local clearSetting = Settings.RegisterProxySetting(filtered, "CHATWARDEN_CLEAR_LOG",
-        Settings.VarType.Boolean, L.BUTTON_CLEAR, false,
-        function() return false end,
-        function()
-            ns.FilteredTab.Clear()
-        end)
-    Settings.CreateCheckbox(filtered, clearSetting, L.BUTTON_CLEAR)
+    -- 子分类：过滤信息（画布布局：统计、颜色图例、只读预览）
+    SettingsPanel.filteredCategory, SettingsPanel.filteredFrame =
+        createFilteredInfoCategory(category, "ChatWardenFilteredInfoFrame", L.CATEGORY_FILTERED)
 
     -- 子分类：关键词 / 自动评分 / 黑名单（画布布局）
     SettingsPanel.keywordCategory, SettingsPanel.keywordFrame =

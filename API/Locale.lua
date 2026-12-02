@@ -52,7 +52,6 @@ L.CHANNEL_PRIVATE = "私密"
 
 L.BUTTON_ADD = "添加"
 L.BUTTON_REMOVE = "删除"
-L.BUTTON_CLEAR = "清空"
 L.BUTTON_RESET_SCORES = "清空评分记录"
 L.BUTTON_BLACKLIST = "黑名单"
 L.INPUT_PLACEHOLDER_KEYWORD = "输入关键词后回车添加"
@@ -130,3 +129,37 @@ L.CONDENSE_PREFIX = "[精简] "
 L.CONDENSE_REPEAT_FMT = "%s ×%d"
 L.FILTERED_LOG_FORMAT = "[%s] [%s] %s (%s) %s"
 L.PLUGIN_ERROR = "ChatWarden 内部错误：%s"
+
+-- 过滤信息子分类（画布布局）：原因统计、颜色图例与只读预览
+L.FILTERED_STATS_TITLE = "拦截原因统计（存档全部记录）"
+L.FILTERED_LEGEND_TITLE = "颜色图例"
+L.FILTERED_PREVIEW_TITLE = "最近记录预览（只读，最新在前）"
+L.FILTERED_PREVIEW_EMPTY = "还没有被拦截的记录。"
+L.FILTERED_PREVIEW_SUMMARY = "预览最近 %d 条 / 存档共 %d 条"
+-- 预览行左半段：时间、原因、发送者
+L.FILTERED_PREVIEW_META_FORMAT = "[%s] [%s] %s"
+L.FILTERED_DISABLED_HINT = "「启用过滤信息 tab」已关闭：新的拦截消息不再记录。"
+L.FILTERED_TAB_OPENED_HINT = "过滤信息 tab 已打开（若被设置面板挡住，关闭设置面板即可看到）。"
+L.FILTERED_TAB_OPEN_FAILED = "过滤信息 tab 打不开：聊天窗口没能创建。"
+L.FILTERED_CLEAR_HINT = "再点一次「%s」即可清空全部记录（5 秒内有效）。"
+L.FILTERED_CLEAR_DONE = "过滤记录已清空。"
+
+L.BUTTON_OPEN_FILTERED_TAB = "打开过滤信息 tab"
+L.BUTTON_CLEAR_LOG = "清空记录"
+L.BUTTON_CLEAR_LOG_CONFIRM = "确认清空？"
+
+-- 原因种类（键与 ChatHook 写出的 reasonKey 一致）：统计与图例共用
+L.REASON_LABEL = {
+    keyword = "关键词",
+    score = "评分",
+    blacklist = "黑名单",
+    duplicate = "重复消息",
+    interval = "间隔过短",
+}
+L.REASON_DESC = {
+    keyword = "命中过滤关键词",
+    score = "发送者评分超过阈值",
+    blacklist = "发送者已在黑名单中",
+    duplicate = "短时间内重复发送同一内容",
+    interval = "同一玩家两次发言间隔过短",
+}

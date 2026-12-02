@@ -20,13 +20,41 @@ if ChatTypeInfo and not ChatTypeInfo[CHAT_TYPE] then
     }
 end
 
-local REASON_COLORS = {
-    keyword = "|cffffd100",
-    score = "|cffff8000",
-    blacklist = "|cffff4040",
-    duplicate = "|cff40c0ff",
-    interval = "|cffa335ee",
+-- 原因种类与它们的显示顺序。设置面板的统计与图例按这个顺序列出，
+-- 顺序写死在这里是为了每次打开面板看到的排列都一样。
+local REASON_KEYS = { "keyword", "score", "blacklist", "duplicate", "interval" }
+
+-- 每个原因的颜色（0–255 的 RGB 分量）。
+-- 聊天里的颜色串与设置面板里的色块都由这张表生成：颜色只写一次，
+-- 不会出现「日志里是这个颜色、图例里是另一个颜色」，玩家对不上。
+local REASON_RGB = {
+    keyword = { 255, 209, 0 },
+    score = { 255, 128, 0 },
+    blacklist = { 255, 64, 64 },
+    duplicate = { 64, 192, 255 },
+    interval = { 163, 53, 238 },
 }
+
+local REASON_COLORS = {}
+for i = 1, #REASON_KEYS do
+    local key = REASON_KEYS[i]
+    local rgb = REASON_RGB[key]
+    REASON_COLORS[key] = string.format("|cff%02x%02x%02x", rgb[1], rgb[2], rgb[3])
+end
+
+-- 导出给设置面板：统计、图例与预览都要用到。
+FilteredTab.REASON_KEYS = REASON_KEYS
+FilteredTab.REASON_COLORS = REASON_COLORS
+
+-- 取某个原因颜色的 RGB 分量（0–1），设置面板画色块用。
+-- 未知原因返回 nil，调用方自己决定用不用默认色。
+function FilteredTab.GetReasonRGB(reasonKey)
+    local rgb = REASON_RGB[reasonKey]
+    if not rgb then
+        return nil
+    end
+    return rgb[1] / 255, rgb[2] / 255, rgb[3] / 255
+end
 
 local function db()
     local value = ns.Storage.GetDB()
@@ -156,6 +184,96 @@ function FilteredTab.Clear()
     if frame then
         frame:Clear()
     end
+end
+
+-- 打开（而不是切换）过滤信息 tab。设置面板里的「打开过滤信息 tab」按钮用它：
+-- 玩家点了按钮就一定看到窗口，不会因为窗口本来开着而被关掉。
+function FilteredTab.Open()
+    local target = FilteredTab.Ensure()
+    if not target then
+        return false
+    end
+    target:Show()
+    local tab = _G[target:GetName() .. "Tab"]
+    if tab then
+        tab:Show()
+    end
+    return true
+end
+
+-- 取存档里的记录（最新的在最后）。设置面板用它做只读预览与原因计数。
+function FilteredTab.GetLog()
+    return db().filteredLog or {}
+end
+
+-- 取最近若干条记录，最新的排在最前面。设置面板的只读预览用它：
+-- 存档里的记录是按时间往后追加的，玩家最关心的是刚刚被拦下的那几条。
+function FilteredTab.GetRecent(limit)
+    local log = FilteredTab.GetLog()
+    local total = #log
+    local count = math.min(total, math.max(limit or 0, 0))
+    local recent = {}
+    for index = 1, count do
+        recent[index] = log[total - index + 1]
+    end
+    return recent
+end
+
+-- 按原因分类计数，用于设置面板的「拦截原因统计」。
+-- 只统计存档里的记录，因此与预览条数无关：存档有多少就数多少。
+function FilteredTab.CountByReason()
+    local counts = {}
+    local log = FilteredTab.GetLog()
+    for i = 1, #log do
+        local key = log[i].reasonKey
+        if key then
+            counts[key] = (counts[key] or 0) + 1
+        end
+    end
+    return counts
+end
+
+-- 按「字」截断（中文按字算，不按字节），超长内容后面补省略号。
+-- 设置面板的预览行空间有限，超长的发送者与消息内容要收一收。
+function FilteredTab.TruncateChars(text, maxChars)
+    if type(text) ~= "string" then
+        return ""
+    end
+    local limit = maxChars or 0
+    if limit <= 0 then
+        return ""
+    end
+    local count = 0
+    for index = 1, #text do
+        local byte = string.byte(text, index)
+        -- UTF-8 的续字节（10xxxxxx）不算独立的一个字
+        if byte < 0x80 or byte >= 0xC0 then
+            count = count + 1
+            if count > limit then
+                return string.sub(text, 1, index - 1) .. "…"
+            end
+        end
+    end
+    return text
+end
+
+-- 生成设置面板「只读预览」用的行数据：最新的在前，每行给出
+-- 时间、原因文本（含颜色）、发送者与消息内容。
+-- 这里只出数据，控件怎么摆由设置面板负责。
+function FilteredTab.BuildPreview(limit, reasonChars, textChars)
+    local recent = FilteredTab.GetRecent(limit)
+    local rows = {}
+    for index = 1, #recent do
+        local entry = recent[index]
+        rows[index] = {
+            timeText = tostring(entry.timeText or ""),
+            reason = FilteredTab.TruncateChars(entry.reason or entry.reasonKey or "", reasonChars or 12),
+            color = REASON_COLORS[entry.reasonKey] or "",
+            sender = tostring(entry.sender or "?"),
+            text = FilteredTab.TruncateChars(entry.text or "", textChars or 40),
+        }
+    end
+    return rows, #FilteredTab.GetLog()
 end
 
 function FilteredTab.Toggle()
