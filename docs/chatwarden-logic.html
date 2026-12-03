@@ -128,7 +128,7 @@
         <li><strong>名单</strong>：黑名单无条件拦截；白名单无条件放行（精确匹配）。</li>
         <li><strong>管辖</strong>：私密频道整体不检查；频道开关与「豁免好友与队友」决定其余消息是否参与。</li>
         <li><strong>关键词</strong>：命中即拦，不参与计分。</li>
-        <li><strong>行为评分</strong>：六类行为信号累计分值，超过阈值即拦。</li>
+        <li><strong>行为评分</strong>：五类行为信号累计分值，超过阈值即拦。</li>
       </ul>
     </div>
     <div class="card">
@@ -150,7 +150,7 @@ ChatWarden.lua      引导：模块装配、事件注册、斜杠命令
 Core/               纯逻辑层（无游戏 API，可离线测试）
   Storage.lua         存档结构、默认值、归一化迁移
   KeywordFilter.lua   关键词匹配（包含 / 整词，大小写不敏感）
-  ScoreEngine.lua     六类评分信号、递减加分、半衰期衰减、阈值判定、文本相似度
+  ScoreEngine.lua     五类评分信号、递减加分、半衰期衰减、阈值判定、文本相似度
   Policy.lua          频道分类与豁免判定
   Blacklist.lua       玩家名单查询（精确名 + 跨 realm 前缀匹配）
 API/                适配层（唯一接触游戏 API 的地方）
@@ -228,7 +228,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <tr><td><code>/chatwarden tab</code></td><td>切换「过滤信息」聊天 tab 的显示</td></tr>
       <tr><td><code>/chatwarden status</code></td><td>打印开关状态、阈值、半衰期与评分记录前 5 名</td></tr>
       <tr><td><code>/chatwarden reset scores</code></td><td>清空全部评分记录（等同立即解除所有屏蔽）</td></tr>
-      <tr><td><code>/chatwarden test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的联系方式拦截</td></tr>
+      <tr><td><code>/chatwarden test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的链接拦截</td></tr>
     </tbody>
   </table>
 </section>
@@ -393,7 +393,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <h3>7.4 内置关键词</h3>
   <p>只收录「几乎只出现在广告里」的词，命中即拦截：<strong>代练、代打、工作室、外挂、脚本、代售、秒团</strong>。用户删除内置词后写入 <code>removedBuiltin</code>，插件不再重新注入。</p>
   <div class="note info">
-    交易/组队频道的日常词（招募、出售、带本…）曾是计分词，现已<strong>不再是关键词</strong>：评分改由重复内容、刷屏速率、垃圾联系方式、链接、无意义字符、变体内容这些行为信号决定。旧存档里的 7 个计分内置词会在迁移时被移除。
+    交易/组队频道的日常词（招募、出售、带本…）曾是计分词，现已<strong>不再是关键词</strong>：评分改由重复内容、刷屏速率、链接、变体内容、周期刷屏这些行为信号决定。旧存档里的 7 个计分内置词会在迁移时被移除。
   </div>
 </section>
 
@@ -401,18 +401,20 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <h2 class="sec">8. 评分引擎</h2>
   <p>评分只对<strong>通过管辖判定</strong>的消息累积。每次检查先加分、再比阈值：分值 ≥ 阈值（默认 20）时该条消息被拦、玩家进入屏蔽状态；分值持续衰减，跌破阈值自动恢复。</p>
 
-  <h3>8.1 六类信号</h3>
+  <h3>8.1 五类信号</h3>
   <table>
     <thead><tr><th>信号</th><th>键名</th><th>判定规则</th><th>分值</th></tr></thead>
     <tbody>
-      <tr><td>垃圾联系方式</td><td><code>contact</code></td><td>含 <code>qq</code>、扣扣、微信、威信、加 v、<code>wx</code>；11 位手机号（<code>1[3-9]</code> 开头）；6 位及以上纯数字串；邮箱</td><td>+5</td></tr>
       <tr><td>链接</td><td><code>link</code></td><td><code>http://</code>、<code>https://</code>、<code>www.</code>、以及 <code>.com/.cn/.net/.cc/.top/.xyz/.vip/.shop/.info</code></td><td>+3</td></tr>
-      <tr><td>无意义字符</td><td><code>garbage</code></td><td>同一字符连续出现 5 次以上；或 2–6 字符的短消息里<strong>不含汉字</strong>且字母数字混杂（如 <code>a1b2c3</code>）、或 4 字符以上的纯小写字母串（如 <code>asdfgh</code>）</td><td>+2</td></tr>
       <tr><td>重复内容</td><td><code>repeatContent</code></td><td>归一化文本与该玩家近 10 分钟内说过的一致</td><td>第 2 次 +2，第 3 次 +1，第 4 次起 +0.5</td></tr>
       <tr><td>变体内容</td><td><code>variantContent</code></td><td>与该玩家最近 3 条已记住文本之一的字符级相似度 ≥ 80%（双方均 ≥ 6 且 ≤ 48 个字符）</td><td>第 2 次 +2，第 3 次 +1，第 4 次起 +0.5</td></tr>
       <tr><td>刷屏速率</td><td><code>floodRate</code></td><td>10 秒滑动窗口内消息数超过 5 条，每超一条触发一次</td><td>首条溢出 +2，之后 +1、+0.5</td></tr>
+      <tr><td>周期刷屏</td><td><code>periodicPattern</code></td><td>行为层判定同一玩家在同一频道的发言节奏稳定：最近 5 条消息的 4 个间隔都不短于 3 秒，且相邻间隔的相对偏差都 ≤ 25%</td><td>固定 +3</td></tr>
     </tbody>
   </table>
+  <div class="note info">
+    <b>已移除的规则：</b>原「垃圾联系方式」（<code>contact</code>，+5）与「无意义字符」（<code>garbage</code>，+2）已删除，不再加分也不再作为拦截依据。广告类消息只剩「链接」一路加分；想让联系方式仍被拦，把它加进关键词表即可（关键词是命中即拦，不参与评分）。
+  </div>
   <div class="note info">
     <b>递增强度递减：</b>同一信号重复触发时加分递减（第 2 次 2 分、第 3 次 1 分、第 4 次起 0.5 分），持续刷屏的边际收益快速衰减。刷屏速率传入的是「溢出条数 + 1」，因此第一条溢出即对应 +2。
   </div>
@@ -445,7 +447,6 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <li>同类信号在同一条消息里只计一次。</li>
     <li>重复内容与刷屏速率按次数递减。</li>
     <li>分值只从通过管辖判定的消息累积；私密频道与豁免对象在任何受检频道都不加分、不拦截。</li>
-    <li>乱码判定排除正常短词：<code>ok</code>、<code>hi</code>、<code>lol</code> 这类 2–3 字符纯字母不判为乱码（纯小写分支要求至少 4 个字符）。</li>
     <li>短于 6 个字符的消息不参与变体检测；长于 48 个字符的同样不参与。</li>
   </ol>
 </section>
@@ -570,10 +571,9 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     </tbody>
   </table>
   <div class="note">
-    <b>另外两处代码与文档的措辞差异：</b>
-    ① <code>docs/scoring.md</code> 说「脏乱码判定排除 2–3 字符纯字母」，代码实际是「2–6 字符区间的纯小写分支要求 ≥ 4 字符」，两者结论一致（<code>ok</code>/<code>hi</code>/<code>lol</code> 都不判乱码）；
-    ② <code>docs/scoring.md</code> 说重复内容「近 10 分钟内说过的一致」，代码常量 <code>REPEAT_WINDOW = 600</code> 秒，确为 10 分钟；
-    ③ <code>docs/scoring.md</code> 的「6 位以上纯数字串」在代码里是 <code>%f[%d]%d%d%d%d%d%d</code>（6 位起，末尾<strong>不加</strong> frontier，否则 8–10 位 QQ 号反而漏判），手机号同理。
+    <b>另外一处代码与文档的措辞差异：</b>
+    ① <code>docs/scoring.md</code> 说重复内容「近 10 分钟内说过的一致」，代码常量 <code>REPEAT_WINDOW = 600</code> 秒，确为 10 分钟；
+    ② 原「垃圾联系方式」与「无意义字符」两条规则已从代码与文档中同时删除（<code>Core/ScoreEngine.lua</code> 的 <code>detectContact</code> / <code>detectGarbage</code> 已随之删除），不再有「6 位以上纯数字串」这类判定。
   </div>
 
   <h3>扩展点速查</h3>

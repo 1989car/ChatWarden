@@ -18,7 +18,7 @@ tests/              离线断言
 | --- | --- |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 3`） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
-| `Core/ScoreEngine.lua` | 七类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
+| `Core/ScoreEngine.lua` | 五类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Behavior.lua` | 会话级行为状态：同玩家最小间隔、节奏采样、整段重复文本精简（纯内存，不落存档） |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（按玩家唯一键精确命中：GUID 键或名字键；不含跨 realm 通配） |
