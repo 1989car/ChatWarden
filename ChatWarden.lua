@@ -14,28 +14,38 @@ ns.addonName = ADDON_NAME
 -- 客户端已登记的命令名，挑一个没有被占用的。
 local SLASH_COMMAND_CANDIDATES = { "/chatwarden", "/cwz", "/cwarden" }
 
-local function isSlashCommandTaken(tag)
-    local upper = string.upper(tag)
+-- 扫一遍全局里所有 SLASH_* 命令名，收集已占用的（值都是命令字符串）。
+-- 客户端自带的命令（/cw、/w、/密语 等）在插件加载前就已经定义好，
+-- 所以这一步能把它们挡住。
+local function collectTakenSlashTags()
+    local taken = {}
     for name, value in pairs(_G) do
-        if type(name) == "string" and type(value) == "string"
+        if type(name) == "string"
             and string.sub(name, 1, 6) == "SLASH_"
-            and string.sub(name, 1, 15) ~= "SLASH_CHATWARDEN"
-            and string.upper(value) == upper then
-            return true
+            and string.sub(name, 1, 15) ~= "SLASH_CHATWARDEN" then
+            -- 少数全局在受限状态下可能是机密值，取值会报错，忽略即可
+            local ok, text = pcall(function()
+                if type(value) == "string" then return value end
+                return nil
+            end)
+            if ok and type(text) == "string" then
+                taken[string.upper(text)] = true
+            end
         end
     end
-    return false
+    return taken
 end
 
 local function pickSlashCommand()
+    local taken = collectTakenSlashTags()
     for i = 1, #SLASH_COMMAND_CANDIDATES do
-        if not isSlashCommandTaken(SLASH_COMMAND_CANDIDATES[i]) then
+        if not taken[string.upper(SLASH_COMMAND_CANDIDATES[i])] then
             return SLASH_COMMAND_CANDIDATES[i]
         end
     end
     -- 候选都被别的插件占用了：加数字后缀继续找
     local suffix = 2
-    while isSlashCommandTaken("/chatwarden" .. suffix) do
+    while taken[string.upper("/chatwarden" .. suffix)] do
         suffix = suffix + 1
     end
     return "/chatwarden" .. suffix
