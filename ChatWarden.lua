@@ -3,6 +3,46 @@ local ADDON_NAME, ns = ...
 
 ns.addonName = ADDON_NAME
 
+-- 斜杠命令名必须在插件加载时就定下来（onAddonLoaded 可能在本文件执行完之前
+-- 就被 EventUtil 立刻回调）。
+--
+-- 命令名必须避开客户端自带的命令。客户端的 ChatFrameUtil.ImportListToHash
+-- 会把每个 SLASH_ 别名同时写进 hash_SlashCmdList 与 hash_ChatTypeInfoList，
+-- 后者决定输入框把这条命令当成哪种聊天类型处理。国服客户端的 "/cw" 正是密语
+-- 命令（SLASH_WHISPER1）：插件若也占用它，聊天里点击玩家名时客户端发来的
+-- "/cw 名字" 就进不了密语模式，只会在输入框里留下一行文字。注册前先扫描
+-- 客户端已登记的命令名，挑一个没有被占用的。
+local SLASH_COMMAND_CANDIDATES = { "/chatwarden", "/cwz", "/cwarden" }
+
+local function isSlashCommandTaken(tag)
+    local upper = string.upper(tag)
+    for name, value in pairs(_G) do
+        if type(name) == "string" and type(value) == "string"
+            and string.sub(name, 1, 6) == "SLASH_"
+            and string.sub(name, 1, 15) ~= "SLASH_CHATWARDEN"
+            and string.upper(value) == upper then
+            return true
+        end
+    end
+    return false
+end
+
+local function pickSlashCommand()
+    for i = 1, #SLASH_COMMAND_CANDIDATES do
+        if not isSlashCommandTaken(SLASH_COMMAND_CANDIDATES[i]) then
+            return SLASH_COMMAND_CANDIDATES[i]
+        end
+    end
+    -- 候选都被别的插件占用了：加数字后缀继续找
+    local suffix = 2
+    while isSlashCommandTaken("/chatwarden" .. suffix) do
+        suffix = suffix + 1
+    end
+    return "/chatwarden" .. suffix
+end
+
+ns.SlashCommand = pickSlashCommand()
+
 -- Core 层模块用「局部表 + return 该表」的方式定义（便于离线测试加载），
 -- 这里在引导时把它们挂到插件私有表 ns 上，供 API 层使用。
 -- Core 文件按 .toc 的加载顺序先于本文件加载，已在各自末尾挂到 ns；
@@ -29,6 +69,12 @@ end
 local function onAddonLoaded()
     local db = ns.Storage.GetDB()
     ns.Storage.EnsureDefaults(db)
+
+    -- 斜杠命令改名提示：只提示一次
+    if not db.settings.slashCommandNotice and ns.Locale and ns.Locale.SLASH_RENAMED_NOTICE then
+        db.settings.slashCommandNotice = true
+        printToPlayer(string.format(ns.Locale.SLASH_RENAMED_NOTICE, ns.SlashCommand))
+    end
 
     -- 玩家键值升级为 GUID：旧存档里「按名字存储」的名单条目永远匹配不上，
     -- 直接丢弃并提示用户重新添加。评分记录不丢，观测到该玩家时会自动合并。
@@ -89,7 +135,7 @@ local function printStatus()
     end
 end
 
--- /cw test：跑一组不依赖客户端状态的断言，把结果打印给玩家
+-- 斜杠命令 test：跑一组不依赖客户端状态的断言，把结果打印给玩家
 local function runSelfCheck()
     local L = ns.Locale
     local passed = 0
@@ -155,7 +201,7 @@ local function handleSlash(input)
             ns.SettingsPanel.RebuildLists()
             printToPlayer(ns.Locale.SLASH_RESET_DONE)
         else
-            printToPlayer(ns.Locale.SLASH_USAGE_RESET)
+            printToPlayer(string.format(ns.Locale.SLASH_USAGE_RESET, ns.SlashCommand))
         end
     elseif command == "test" then
         runSelfCheck()
@@ -164,5 +210,6 @@ local function handleSlash(input)
     end
 end
 
-SLASH_CHATWARDEN1 = "/cw"
+-- 命令名在文件开头就选好（见顶部的 pickSlashCommand），这里只做注册。
+SLASH_CHATWARDEN1 = ns.SlashCommand
 SlashCmdList["CHATWARDEN"] = handleSlash

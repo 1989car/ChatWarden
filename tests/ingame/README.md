@@ -8,7 +8,7 @@
 
 1. 把插件放入客户端并启用 ChatWarden，修改插件后先 `/reload`。
 2. 执行 `/console scriptErrors 1`，避免被 `securecallfunction` 包装的错误静默漏掉。
-3. 执行 `/cw status`，确认“启用=true”。机密值模拟需要 ChatHook 已注册。
+3. 执行 `/chatwarden status`，确认“启用=true”。机密值模拟需要 ChatHook 已注册。
 4. 建议先备份账号级 `ChatWardenDB.lua` 存档；详细步骤见[游戏内手工验证清单](../../docs/verification-checklist.md)。
 
 ## 运行方式

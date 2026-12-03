@@ -8,7 +8,7 @@ ChatWarden 真机验证脚本（魔兽世界：无限 / Interface 16001）
 前置条件：
 1. ChatWarden 已启用，且本次修改插件后已经执行 /reload。
 2. 已执行 /console scriptErrors 1，以便发现被 securecallfunction 包装的错误。
-3. 建议先执行 /cw status，确认“启用=true”；机密值前置检查需要插件过滤器已注册。
+3. 建议先执行 /chatwarden status，确认“启用=true”；机密值前置检查需要插件过滤器已注册。
 4. 建议按 docs/verification-checklist.md 的说明先备份 ChatWardenDB 存档。
 
 运行方式一：无限工坊桥接（推荐）

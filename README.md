@@ -55,11 +55,13 @@ New-Item -ItemType Junction `
 
 | 命令 | 作用 |
 | --- | --- |
-| `/cw` | 打开 ChatWarden 设置分类 |
-| `/cw tab` | 显示或隐藏过滤信息聊天 tab |
-| `/cw status` | 输出当前生效的设置与评分名单概览 |
-| `/cw reset scores` | 清空所有评分记录 |
-| `/cw test` | 跑一次关键词匹配自检并输出结果 |
+| `/chatwarden` | 打开 ChatWarden 设置分类 |
+| `/chatwarden tab` | 显示或隐藏过滤信息聊天 tab |
+| `/chatwarden status` | 输出当前生效的设置与评分名单概览 |
+| `/chatwarden reset scores` | 清空所有评分记录 |
+| `/chatwarden test` | 跑一次关键词匹配自检并输出结果 |
+
+命令名不是 `/cw`：国服客户端的 `/cw` 是自带的密语命令，插件若占用它，点击聊天里的玩家名就无法进入密语（详见 [开发与测试](docs/development.md)）。
 
 ## 文档
 

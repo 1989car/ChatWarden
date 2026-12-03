@@ -104,11 +104,14 @@ L.SIGNAL_NAMES = {
 
 -- 斜杠命令
 L.SLASH_RESET_DONE = "评分记录已清空。"
-L.SLASH_USAGE_RESET = "用法：/cw reset scores"
+-- %s 是实际生效的命令名（见 ChatWarden.lua 的 pickSlashCommand）
+L.SLASH_USAGE_RESET = "用法：%s reset scores"
+-- 斜杠命令改名提示（只显示一次）
+L.SLASH_RENAMED_NOTICE = "斜杠命令已改为 %s：原来的 /cw 与游戏自带的密语命令同名，会导致点击聊天里的玩家名无法进入密语。"
 -- 玩家键值升级为 GUID 后的一次性提示：旧的按名字存储的名单条目已丢弃
 L.MIGRATE_IDENTITY_NOTICE = "玩家标识已升级为 GUID：旧的名单条目（按名字存储）已清空，需要重新添加；评分记录已自动合并。"
 
--- /cw test 自检
+-- 斜杠命令 test 自检
 L.SELFCHECK_KEYWORD = "包含模式应命中「求代练」"
 L.SELFCHECK_POLICY_PRIVATE = "公会频道应归入私密类"
 L.SELFCHECK_SCORE_BLOCKED = "含联系方式的单条消息在低阈值下应被判为屏蔽"
