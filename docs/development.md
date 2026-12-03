@@ -38,7 +38,7 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时推荐用下面的 link 模式，免拷贝）。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
 3. 用 `/chatwarden status` 确认设置与评分概览，`/chatwarden tab` 确认过滤窗口能显示。
-4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（开关、三个滑块、频道开关），五个子分类都在、两级折叠正常。
+4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（六个开关、四个滑块、频道开关），五个子分类（过滤信息、关键词、自动评分、黑名单、白名单）都在、两级折叠正常。
 5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
 
 ## link 模式开发流程

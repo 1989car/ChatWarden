@@ -469,16 +469,18 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <table>
     <thead><tr><th>分组</th><th>控件</th><th>存档键</th></tr></thead>
     <tbody>
-      <tr><td rowspan="5">父分类「ChatWarden」</td><td>启用插件（关闭即 <code>ChatHook.Disable()</code>）</td><td><code>settings.enabled</code></td></tr>
+      <tr><td rowspan="6">父分类「ChatWarden」</td><td>启用插件（关闭即 <code>ChatHook.Disable()</code>）</td><td><code>settings.enabled</code></td></tr>
       <tr><td>启用关键词过滤</td><td><code>settings.keywordEnabled</code></td></tr>
       <tr><td>启用自动评分</td><td><code>settings.scoreEnabled</code></td></tr>
       <tr><td>启用过滤信息 tab</td><td><code>settings.filteredTabEnabled</code></td></tr>
       <tr><td>豁免好友与队友</td><td><code>settings.exemptFriends</code></td></tr>
-      <tr><td rowspan="3">滑块</td><td>屏蔽阈值（5–50，默认 20）</td><td><code>settings.threshold</code></td></tr>
+      <tr><td>精简重复内容（默认关）</td><td><code>settings.condenseEnabled</code></td></tr>
+      <tr><td rowspan="4">滑块</td><td>屏蔽阈值（5–50，默认 20）</td><td><code>settings.threshold</code></td></tr>
       <tr><td>半衰期（1–60 分钟，默认 30）</td><td><code>settings.halfLifeMinutes</code></td></tr>
       <tr><td>过滤记录条数上限（50–500，步长 10，默认 200）</td><td><code>settings.logLimit</code></td></tr>
+      <tr><td>同玩家最小间隔（0–60 秒，步进 1，默认 3）</td><td><code>settings.minIntervalSamePlayer</code></td></tr>
       <tr><td>频道开关 ×6</td><td>综合 / 其它区域 / 自定义 / 说 / 喊 / 密语</td><td><code>settings.channels.*</code></td></tr>
-      <tr><td>子分类「过滤信息」</td><td>「清空」按钮（垂直布局）</td><td>清空 <code>filteredLog</code></td></tr>
+      <tr><td>子分类「过滤信息」</td><td>画布：拦截原因统计 + 颜色图例 + 最近记录预览（只读），另有「打开过滤信息 tab」与「清空记录」（两步确认）两个按钮</td><td>清空 <code>filteredLog</code></td></tr>
       <tr><td>子分类「关键词」</td><td>画布列表：词名 + 「匹配模式 · 拦截（内置）」+ 删除按钮</td><td><code>db.keywords</code></td></tr>
       <tr><td>子分类「自动评分」</td><td>画布列表：显示名 + 「x.x 分 触发：…」+ 删除 / 黑名单按钮</td><td><code>db.scores</code></td></tr>
       <tr><td>子分类「黑名单」</td><td>画布列表：显示名 + 完整键 + 删除按钮</td><td><code>db.blacklist</code></td></tr>
