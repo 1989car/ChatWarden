@@ -191,8 +191,8 @@ local function testScoreThresholdProducesDecision()
     local settings = decisionSettings()
     settings.threshold = 2
 
-    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "加qq123456", 1000)
-    H.assertNotNil(decision, "含联系方式的消息达到阈值时应产生拦截")
+    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "详见 www.example.com", 1000)
+    H.assertNotNil(decision, "含链接的消息达到阈值时应产生拦截")
     H.assertEqual(decision.reasonKey, "score", "行为信号导致的拦截原因应为分值")
 end
 
@@ -200,7 +200,7 @@ local function testScoreOnlyHitRecordsDisplayName()
     -- 只被行为信号记分的玩家不会产生关键词拦截决定，评分列表里若不写显示名，
     -- 就会显示小写完整名。
     local db = { keywords = keywords(), scores = {} }
-    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "加qq123456", 1000)
+    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "详见 www.example.com", 1000)
     H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被行为信号记分的玩家也应记录显示名")
 end
 

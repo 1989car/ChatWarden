@@ -141,7 +141,7 @@ for i = 1, 80 do
             ["代练一二三四五六七八"] = { count = 5, last = fakeEpoch },
         },
         recentTimes = { fakeEpoch, fakeEpoch, fakeEpoch },
-        reasons = { contact = true },
+        reasons = { link = true },
         displayName = "路人" .. i,
     }
 end
@@ -182,7 +182,7 @@ local function run(count)
         local text = m.text
         if MODE == "unique" then
             -- 追加序号：让每条消息都是「没见过的内容」，
-            -- 同时保留关键词/联系方式等特征，走真实的判定路径。
+            -- 同时保留关键词/链接等特征，走真实的判定路径。
             text = text .. " " .. i
         end
         filter(nil, "CHAT_MSG_SAY", text, m.name, nil, nil, nil, nil, "综合", nil, i, m.guid)

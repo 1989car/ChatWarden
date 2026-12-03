@@ -174,14 +174,14 @@ local function runSelfCheck()
         -- 频道分类：公会归入私密类（默认豁免）
         check(ns.Policy.Classify("CHAT_MSG_GUILD") == "private", L.SELFCHECK_POLICY_PRIVATE)
 
-        -- 评分阈值：一条含 QQ 号的消息在低阈值下应被屏蔽
+        -- 评分阈值：一条含链接的消息在低阈值下应被屏蔽
         local engine = ns.ScoreEngine.New()
         ns.ScoreEngine.SetConfig(engine, {
-            threshold = 5,
+            threshold = 3,
             halfLifeMinutes = 10,
         })
         local entry = { score = 0, updated = 0, recentTexts = {}, recentTimes = {}, reasons = {} }
-        local result = ns.ScoreEngine.Evaluate(engine, entry, { text = "加qq123456" }, 0)
+        local result = ns.ScoreEngine.Evaluate(engine, entry, { text = "详情见 www.example.com" }, 0)
         check(result ~= nil and result.blocked == true, L.SELFCHECK_SCORE_BLOCKED)
     end)
     if not ok then

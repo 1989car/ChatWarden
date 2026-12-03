@@ -20,77 +20,12 @@ local function oldNormalizeText(text)
     return collapsed
 end
 
-local function oldDetectContact(text)
-    local lower = string.lower(text)
-    if string.find(lower, "qq", 1, true) then return true end
-    if string.find(text, "扣扣") then return true end
-    if string.find(text, "微信") then return true end
-    if string.find(text, "威信") then return true end
-    if string.find(lower, "加v", 1, true) then return true end
-    if string.find(lower, "wx", 1, true) then return true end
-    if string.find(lower, "%f[%d]1[3-9]%d%d%d%d%d%d%d%d%d") then return true end
-    if string.find(lower, "%f[%d]%d%d%d%d%d%d") then return true end
-    if string.find(lower, "[%w%.%-_]+@[%w%.%-_]+%.%a+") then return true end
-    return false
-end
-
 local function oldDetectLink(text)
     if string.find(text, "http://") or string.find(text, "https://") then return true end
     if string.find(text, "www%.") then return true end
     if string.find(text, "%.com") or string.find(text, "%.cn") or string.find(text, "%.net") then return true end
     if string.find(text, "%.cc") or string.find(text, "%.top") or string.find(text, "%.xyz") then return true end
     if string.find(text, "%.vip") or string.find(text, "%.shop") or string.find(text, "%.info") then return true end
-    return false
-end
-
-local function oldUtf8CharLen(byte)
-    if byte >= 0xF0 then return 4 end
-    if byte >= 0xE0 then return 3 end
-    if byte >= 0xC0 then return 2 end
-    return 1
-end
-
-local function oldCountChars(text)
-    if type(text) ~= "string" then return 0 end
-    local count = 0
-    local i = 1
-    local len = #text
-    while i <= len do
-        count = count + 1
-        i = i + oldUtf8CharLen(string.byte(text, i))
-    end
-    return count
-end
-
-local function oldDetectGarbage(text)
-    local runChar, runLen = nil, 0
-    local i = 1
-    local len = #text
-    while i <= len do
-        local charLen = oldUtf8CharLen(string.byte(text, i))
-        local char = string.sub(text, i, i + charLen - 1)
-        if char == runChar then
-            runLen = runLen + 1
-        else
-            runChar = char
-            runLen = 1
-        end
-        if runLen >= 5 then
-            return true
-        end
-        i = i + charLen
-    end
-    local charCount = oldCountChars(text)
-    if charCount >= 2 and charCount <= 6 and not string.find(text, "[\128-\255]") then
-        local hasLetter = string.find(text, "%a") ~= nil
-        local hasDigit = string.find(text, "%d") ~= nil
-        if hasLetter and hasDigit then
-            return true
-        end
-        if charCount >= 4 and hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
-            return true
-        end
-    end
     return false
 end
 
@@ -229,22 +164,12 @@ end
 H.assertEqual(oldNormalizeText(nil), ScoreEngine.NormalizeText(nil))
 H.assertEqual(oldNormalizeText(12345), ScoreEngine.NormalizeText(12345))
 
--- 2) 联系方式
-for _, text in ipairs(corpus) do
-    H.assertEqual(oldDetectContact(text), ScoreEngine.DetectContact(text), "联系方式判定不一致: " .. text)
-end
-
--- 3) 链接
+-- 2) 链接
 for _, text in ipairs(corpus) do
     H.assertEqual(oldDetectLink(text), ScoreEngine.DetectLink(text), "链接判定不一致: " .. text)
 end
 
--- 4) 乱码
-for _, text in ipairs(corpus) do
-    H.assertEqual(oldDetectGarbage(text), ScoreEngine.DetectGarbage(text), "乱码判定不一致: " .. text)
-end
-
--- 5) 相似度：新实现与「按字符数组比较」的旧实现必须给出一致的结论。
+-- 3) 相似度：新实现与「按字符数组比较」的旧实现必须给出一致的结论。
 --    相似度是 O(n·m) 的计算，这里只用基础语料做全量两两比较，
 --    派生语料按步长抽样，避免把测试本身变成性能测试。
 local function compareSimilarity(a, b, threshold)
@@ -270,7 +195,7 @@ for i = 1, #corpus do
     compareSimilarity(corpus[i], corpus[j], 0.8)
 end
 
--- 6) 低阈值下的相似度必须完全一致（带状计算覆盖到的格子都要算对）
+-- 4) 低阈值下的相似度必须完全一致（带状计算覆盖到的格子都要算对）
 for i = 1, #CORPUS do
     for j = 1, #CORPUS do
         if (i * 17 + j) % 3 == 0 then
@@ -285,7 +210,7 @@ for i = 1, #CORPUS do
     end
 end
 
--- 7) 变体检测：同样的最近文本集合下，新旧实现要挑出同一条候选。
+-- 5) 变体检测：同样的最近文本集合下，新旧实现要挑出同一条候选。
 local function pickVariant(entry, normalized, now)
     -- 旧版 findVariant 的逐字拷贝
     local chars = ScoreEngine.SplitChars(normalized)

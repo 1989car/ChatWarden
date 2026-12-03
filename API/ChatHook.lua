@@ -474,7 +474,7 @@ end
 -- 用户之后删词时，该玩家的历史仍然有效。
 function ChatHook.BuildDecision(db, settings, kind, pid, displayName, text, now, behavior)
     -- 重复检查与评分用的是同一份归一化文本，这里算一次两处用；
-    -- 小写文本也一并复用，评分里的联系方式检测不用再转一次小写。
+    -- 小写文本也一并复用，评分里的检测不用再转一次小写。
     local lowered, normalized = ns.ScoreEngine.PrepareText(text)
 
     local duplicate = ChatHook.TrackDuplicate(db, pid, text, now, normalized)

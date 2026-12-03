@@ -20,20 +20,38 @@ local function testNormalizeRemovesAllWhitespace()
     H.assertEqual(ScoreEngine.NormalizeText("a b\tc"), "abc", "制表符同样删除")
 end
 
-local function testContactInfoScores()
-    local e = newEngine()
-    local entry = newEntry()
-    local result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789 详聊" }, 1000)
-    H.assertTrue(result.score > 0, "联系方式应加分")
-    H.assertTrue(result.score <= 5, "单条消息合计不超过 5 分")
+local function testRemovedRulesDoNotScore()
+    -- 「垃圾联系方式」与「无意义字符」两条规则已移除：这些文本不再产生任何信号。
+    -- 它们的误伤面很大（6 位以上连续数字、含 qq/wx 的词、4–6 字符的纯小写英文）。
+    local function scoreOf(text)
+        local e = newEngine()
+        local entry = newEntry()
+        local result = ScoreEngine.Evaluate(e, entry, { text = text }, 1000)
+        return result.score, #result.signals
+    end
+
+    local score, count = scoreOf("加QQ 123456789")
+    H.assertEqual(count, 0, "含联系方式特征的消息不应再产生信号")
+    H.assertEqual(score, 0, "含联系方式特征的消息不应再加分")
+
+    score, count = scoreOf("13812345678")
+    H.assertEqual(count, 0, "长数字串不应再产生信号")
+
+    score, count = scoreOf("asdfgh")
+    H.assertEqual(count, 0, "短纯字母串不应再产生信号")
+
+    score, count = scoreOf("a1b2c3")
+    H.assertEqual(count, 0, "字母数字混杂的短串不应再产生信号")
 end
 
 local function testSingleMessageCapsAtFive()
     local e = newEngine()
     local entry = newEntry()
+    -- 链接 +3 与周期刷屏 +3 合计 6 分，实际计入仍应封顶 5 分
     local result = ScoreEngine.Evaluate(e, entry,
-        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶" }, 1000)
-    H.assertTrue(result.score <= 5, "多信号命中时合计仍应封顶 5 分")
+        { text = "详情见 www.example.com", periodic = true }, 1000)
+    H.assertEqual(result.applied, 5, "多信号命中时合计仍应封顶 5 分")
+    H.assertTrue(result.capped, "合计超过 5 分应标记为被封顶")
 end
 
 local function testLinkScores()
@@ -179,13 +197,13 @@ local function testScoreCapsAtHundred()
     -- 否则每次迭代都拿到一张新的空记录，重复信号永远不累积，测不到上限。
     local result
     for i = 1, 20 do
-        result = ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789" }, 1000 + i)
+        result = ScoreEngine.Evaluate(e, entry, { text = "详情见 www.example.com" }, 1000 + i)
     end
     H.assertEqual(entry.score, 100, "分值应被压在 100 上限")
     H.assertTrue(result.score <= 100, "返回值也不应超过 100")
 
     -- 继续发消息仍不应突破上限
-    ScoreEngine.Evaluate(e, entry, { text = "加QQ 123456789" }, 1021)
+    ScoreEngine.Evaluate(e, entry, { text = "详情见 www.example.com" }, 1021)
     H.assertEqual(entry.score, 100, "继续触发也不应突破 100 上限")
 end
 
@@ -201,7 +219,6 @@ local function testSignalPointsMatchSpec()
         return 0
     end
 
-    H.assertEqual(pointsFor("contact", "加QQ 123456789"), 5, "垃圾联系方式名义分值 5")
     H.assertEqual(pointsFor("link", "详见 http://example.com"), 3, "链接名义分值 3")
     H.assertEqual(pointsFor("keyword", "代练"), 0, "关键词不再是评分信号")
 end
@@ -210,7 +227,7 @@ local function testSignalsKeepNominalPointsWhenCapped()
     local e = newEngine()
     local entry = newEntry()
     local result = ScoreEngine.Evaluate(e, entry,
-        { text = "加QQ 123456789 www.abc.com 顶顶顶顶顶" }, 1000)
+        { text = "详情见 www.example.com", periodic = true }, 1000)
     H.assertEqual(result.applied, 5, "单条实际计入的分值应为 5")
     H.assertTrue(result.capped, "应标记为被封顶")
     -- 名义分值保持与规格表一致，不被压缩成小数
@@ -218,8 +235,8 @@ local function testSignalsKeepNominalPointsWhenCapped()
     for _, signal in ipairs(result.signals) do
         seen[signal.kind] = signal.points
     end
-    H.assertEqual(seen.contact, 5, "联系方式的名义分值应为 5（不是被压缩后的小数）")
     H.assertEqual(seen.link, 3, "链接的名义分值应为 3")
+    H.assertEqual(seen.periodicPattern, 3, "周期刷屏的名义分值应为 3")
 end
 
 local function testRepeatWindowExpires()
@@ -278,27 +295,6 @@ local function testRecentTextWindowIsCapped()
     H.assertTrue(count <= 10, "记住的最近文本不应超过 10 条")
 end
 
-local function testLongDigitRunDetected()
-    -- 只有长数字串、没有 qq/微信 等其它特征——用来单独验证「6 位及以上数字串」这条规则。
-    -- 注意末尾不能加 %f[%D] frontier：加了之后只匹配「恰好 6 位」，
-    -- 真实的 8~10 位 QQ 号反而匹配不到。
-    local function pointsFor(text)
-        local e = newEngine()
-        local entry = newEntry()
-        local result = ScoreEngine.Evaluate(e, entry, { text = text }, 1000)
-        for _, signal in ipairs(result.signals) do
-            if signal.kind == "contact" then return signal.points end
-        end
-        return 0
-    end
-
-    H.assertEqual(pointsFor("87654321"), 5, "8 位数字串应判为联系方式")
-    H.assertEqual(pointsFor("1234567890"), 5, "10 位数字串应判为联系方式")
-    H.assertEqual(pointsFor("我的号码是87654321"), 5, "句中的 8 位数字串应判为联系方式")
-    H.assertEqual(pointsFor("13812345678"), 5, "11 位手机号应判为联系方式")
-    H.assertEqual(pointsFor("12345"), 0, "5 位数字不算长数字串")
-end
-
 local function testRepeatWithinWindowCounts()
     -- 10 分钟以内仍算重复——用来钉住 REPEAT_WINDOW = 600 这个常量
     local e = newEngine()
@@ -310,26 +306,6 @@ local function testRepeatWithinWindowCounts()
         if signal.kind == "repeatContent" then repeatPoints = signal.points end
     end
     H.assertEqual(repeatPoints, 2, "10 分钟以内重复应得 2 分")
-end
-
-local function testShortEnglishWordsAreNotGarbage()
-    -- 普通英文短词不是乱码——否则玩家发 5 条「ok」就会被误判并屏蔽
-    local function garbagePoints(text)
-        local e = newEngine()
-        local entry = newEntry()
-        local result = ScoreEngine.Evaluate(e, entry, { text = text }, 1000)
-        for _, signal in ipairs(result.signals) do
-            if signal.kind == "garbage" then return signal.points end
-        end
-        return 0
-    end
-
-    H.assertEqual(garbagePoints("ok"), 0, "「ok」不应判为乱码")
-    H.assertEqual(garbagePoints("hi"), 0, "「hi」不应判为乱码")
-    H.assertEqual(garbagePoints("gg"), 0, "「gg」不应判为乱码")
-    H.assertEqual(garbagePoints("lol"), 0, "「lol」不应判为乱码")
-    H.assertEqual(garbagePoints("asdfgh"), 2, "「asdfgh」应判为乱码")
-    H.assertEqual(garbagePoints("a1b2c3"), 2, "「a1b2c3」应判为乱码")
 end
 
 local function testNegativeElapsedDecaysToZero()
@@ -494,11 +470,9 @@ local function testVariantSharesCounterWithRepeatContent()
 end
 
 testNormalizeRemovesAllWhitespace()
-testLongDigitRunDetected()
+testRemovedRulesDoNotScore()
 testNegativeElapsedDecaysToZero()
 testRepeatWithinWindowCounts()
-testShortEnglishWordsAreNotGarbage()
-testContactInfoScores()
 testSingleMessageCapsAtFive()
 testLinkScores()
 testRepeatTextScoresMoreThanOnce()

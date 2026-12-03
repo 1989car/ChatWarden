@@ -14,9 +14,7 @@ local ScoreEngine = M
 ScoreEngine.SIGNAL_KINDS = {
     repeatContent = true,
     floodRate = true,
-    contact = true,
     link = true,
-    garbage = true,
     variantContent = true,
     periodicPattern = true,
 }
@@ -98,7 +96,7 @@ end
 
 ScoreEngine.NormalizeText = normalizeText
 
--- 同时给出小写文本与归一化文本：同一条消息的重复检查、评分、联系方式检测
+-- 同时给出小写文本与归一化文本：同一条消息的重复检查、评分、链接检测
 -- 共用同一份小写结果，避免重复调用 string.lower。
 function ScoreEngine.PrepareText(text)
     if type(text) ~= "string" then
@@ -119,36 +117,6 @@ end
 -- ---------------------------------------------------------------------------
 -- 信号检测
 -- ---------------------------------------------------------------------------
-
--- 垃圾联系方式。关键词大小写不敏感，因此在转小写后的文本上匹配 ASCII 部分。
--- lower 由调用方算好并传入（避免同一条消息重复小写化）。
-local function detectContact(text, lower)
-    lower = lower or lowerAscii(text)
-    if string.find(lower, "qq", 1, true) then return true end
-    if string.find(text, "扣扣", 1, true) then return true end
-    if string.find(text, "微信", 1, true) then return true end
-    if string.find(text, "威信", 1, true) then return true end
-    if string.find(lower, "加v", 1, true) then return true end
-    if string.find(lower, "wx", 1, true) then return true end
-    -- 数字串：等价于「存在 6 个连续数字」。
-    -- 旧实现用的是两条 frontier 模式：
-    --   %f[%d]1[3-9]%d%d%d%d%d%d%d%d%d —— 1 开头共 11 位以上的号码
-    --   %f[%d]%d%d%d%d%d%d              —— 6 位及以上数字串
-    -- frontier 要求数字串从「非数字→数字」的边界开始，等价于「极大连续数字段」。
-    -- 第一条完全被第二条覆盖（11 位必然也是 6 位以上的极大段），
-    -- 于是两条的并集就是「存在长度 >= 6 的极大数字段」，
-    -- 而「极大段 >= 6」又等价于「文本里存在 6 个连续数字」——一条 C 层模式即可判定。
-    -- 模式末尾不能加 frontier：那会要求数字段恰好 6 位，8~10 位 QQ 号反而匹配不到。
-    -- 绝大多数聊天内容里一个数字都没有，先用一次 C 层查找挡掉整串扫描。
-    if string.find(lower, "%d") and string.find(lower, "%d%d%d%d%d%d") then
-        return true
-    end
-    -- 邮箱：模式本身要求出现 '@'，先用一次纯文本查找挡掉绝大多数消息。
-    if string.find(lower, "@", 1, true) and string.find(lower, "[%w%.%-_]+@[%w%.%-_]+%.%a+") then
-        return true
-    end
-    return false
-end
 
 -- 链接。旧实现用的是 string.find(text, "www%.") / "%.com" 这类写法，
 -- 里面的 % 只是转义的点，等价于纯文本查找 "www." / ".com"。
@@ -256,90 +224,6 @@ local function decodeText(text)
     decodeCache[text] = decoded
     decodeCacheSize = decodeCacheSize + 1
     return decoded
-end
-
--- 字符级「连续 5 个相同字符」检测。
--- 旧实现把文本按 UTF-8 切成字符数组再逐个比较字符串（每个字符都要新建字符串），
--- 这里改成逐字符比较字节：不需要切数组，也不用建编码表。
--- 字符长度按 utf8CharLen 的口径判定；末尾被截断的多字节字符按实际字节数参与比较
--- （旧实现的 string.sub 同样会截断），因此「长度不同」就算两个字符不同。
-local function hasFiveIdenticalChars(text)
-    -- C 层预筛：连续 5 个相同字符，要么是 5 个相同的单字节，
-    -- 要么是 5 个相同的多字节序列。两种各用一条模式找一次，
-    -- 都不匹配就可以直接判定为否，省掉整趟逐字符扫描。
-    -- 模式可能误报（例如 5 个相同的续字节），所以命中后仍要走下面的精确判定。
-    if not string.find(text, "(.)%1%1%1%1")
-        and not string.find(text, "([\192-\255][\128-\191]*)%1%1%1%1") then
-        return false
-    end
-    local len = #text
-    local i = 1
-    local run = 0
-    local prevB1, prevB2, prevB3, prevB4, prevActual
-    while i <= len do
-        local b1, b2, b3, b4 = string.byte(text, i, i + 3)
-        local charLen = 1
-        if b1 >= 0xC0 then
-            if b1 >= 0xF0 then
-                charLen = 4
-            elseif b1 >= 0xE0 then
-                charLen = 3
-            else
-                charLen = 2
-            end
-        end
-        local actual = len - i + 1
-        if actual > charLen then actual = charLen end
-        local same = false
-        if prevActual == actual and b1 == prevB1 then
-            same = true
-            if actual >= 2 and b2 ~= prevB2 then same = false end
-            if same and actual >= 3 and b3 ~= prevB3 then same = false end
-            if same and actual >= 4 and b4 ~= prevB4 then same = false end
-        end
-        if same then
-            run = run + 1
-            if run >= 5 then
-                return true
-            end
-        else
-            run = 1
-        end
-        prevB1, prevB2, prevB3, prevB4, prevActual = b1, b2, b3, b4, actual
-        i = i + charLen
-    end
-    return false
-end
-
-local function detectGarbage(text)
-    if type(text) ~= "string" or text == "" then
-        return false
-    end
-
-    -- 纯 ASCII（没有高位字节）：一个字节就是一个字符，
-    -- 字符数就是字节数，连续 5 个相同字符也能直接用 C 层模式找。
-    -- 这一路全部交给 C 的正则引擎，比逐字符扫快一个数量级。
-    if not string.find(text, "[\128-\255]") then
-        if string.find(text, "(.)%1%1%1%1") then
-            return true
-        end
-        local count = #text
-        if count >= 2 and count <= 6 then
-            local hasLetter = string.find(text, "%a") ~= nil
-            local hasDigit = string.find(text, "%d") ~= nil
-            if hasLetter and hasDigit then
-                return true                      -- 如 "a1b2c3"
-            end
-            if count >= 4 and hasLetter and string.find(text, "%l") and not string.find(text, "%u") then
-                return true                      -- 如 "asdfgh"
-            end
-        end
-        return false
-    end
-
-    -- 含多字节字符：旧实现这一路只有「连续 5 个相同字符」会判乱码
-    -- （短消息乱码规则要求整条消息没有高位字节，所以这里不适用）。
-    return hasFiveIdenticalChars(text)
 end
 
 -- ---------------------------------------------------------------------------
@@ -656,16 +540,8 @@ function ScoreEngine.Evaluate(engine, entry, message, now, normalizedText, lower
         addSignal(signals, "floodRate", diminishingPoints(#entry.recentTimes - FLOOD_LIMIT + 1))
     end
 
-    if detectContact(text, lower) then
-        addSignal(signals, "contact", 5)
-    end
-
     if detectLink(text) then
         addSignal(signals, "link", 3)
-    end
-
-    if detectGarbage(text) then
-        addSignal(signals, "garbage", 2)
     end
 
     -- 节奏型重复：行为层判定出「节奏稳定」时加固定分。
@@ -677,7 +553,7 @@ function ScoreEngine.Evaluate(engine, entry, message, now, normalizedText, lower
     -- 4) 单条消息合计封顶 5 分。
     -- signals 里保留每个信号的「名义分值」（与规格表一致），
     -- 只有实际计入分值的合计被压缩到 5 分——否则过滤信息 tab 会显示
-    -- 「垃圾联系方式 3.57 分」这种与规格表对不上的小数。
+    -- 「链接 3.57 分」这种与规格表对不上的小数。
     local nominal = 0
     for i = 1, #signals do
         nominal = nominal + signals[i].points
@@ -729,9 +605,7 @@ function ScoreEngine.Evaluate(engine, entry, message, now, normalizedText, lower
 end
 
 -- 导出内部检测器：供等价性回归测试直接对照旧实现。
-ScoreEngine.DetectContact = detectContact
 ScoreEngine.DetectLink = detectLink
-ScoreEngine.DetectGarbage = detectGarbage
 
 local _, addonNS = ...
 if addonNS then

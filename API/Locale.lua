@@ -95,9 +95,7 @@ L.KIND_NAMES = {
 L.SIGNAL_NAMES = {
     repeatContent = "重复内容",
     floodRate = "刷屏速率",
-    contact = "垃圾联系方式",
     link = "链接",
-    garbage = "无意义字符",
     variantContent = "变体内容",
     periodicPattern = "周期刷屏",
 }
@@ -114,7 +112,7 @@ L.MIGRATE_IDENTITY_NOTICE = "玩家标识已升级为 GUID：旧的名单条目�
 -- 斜杠命令 test 自检
 L.SELFCHECK_KEYWORD = "包含模式应命中「求代练」"
 L.SELFCHECK_POLICY_PRIVATE = "公会频道应归入私密类"
-L.SELFCHECK_SCORE_BLOCKED = "含联系方式的单条消息在低阈值下应被判为屏蔽"
+L.SELFCHECK_SCORE_BLOCKED = "含链接的单条消息在低阈值下应被判为屏蔽"
 L.SELFCHECK_SUMMARY_FMT = "自检：PASS %d / FAIL %d"
 L.SELFCHECK_FAIL_FMT = "自检失败：%s"
 L.SELFCHECK_DEDUPE_SAME = "同 lineID 应产生相同去重键"
