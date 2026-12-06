@@ -152,7 +152,7 @@ Core/               纯逻辑层（无游戏 API，可离线测试）
   KeywordFilter.lua   关键词匹配（包含 / 整词，大小写不敏感）
   ScoreEngine.lua     五类评分信号、递减加分、半衰期衰减、阈值判定、文本相似度
   Policy.lua          频道分类与豁免判定
-  Blacklist.lua       玩家名单查询（精确名 + 跨 realm 前缀匹配）
+  Blacklist.lua       玩家名单查询（按玩家唯一键精确命中，不跨 realm 通配）
 API/                适配层（唯一接触游戏 API 的地方）
   Locale.lua          全部界面文本（简体中文）
   ChatHook.lua        过滤器注册/注销、载荷取值、去重、调用 Core 判定
@@ -302,7 +302,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
 
   <h3>BuildDecision 内部三条线</h3>
   <ol class="ladder">
-    <li><b>重复硬规则</b> — <code>ChatHook.TrackDuplicate</code>：同一玩家 15 秒内发两条<strong>归一化后完全相同</strong>的消息，第 2 条直接命中。归一化 = 去首尾空白 + 删除所有空白字符 + 转小写，因此「求 带 本」与「求带本」同义，插空格绕不过去。记录独立存放在 <code>db.recentMessages</code>，不与评分记录混用，关闭自动评分也不影响它。</li>
+    <li><b>重复硬规则</b> — <code>ChatHook.TrackDuplicate</code>：同一玩家 10 秒内发两条<strong>归一化后完全相同</strong>的消息，第 2 条直接命中。归一化 = 去首尾空白 + 删除所有空白字符 + 转小写，因此「求 带 本」与「求带本」同义，插空格绕不过去。记录独立存放在 <code>db.recentMessages</code>，不与评分记录混用，关闭自动评分也不影响它。</li>
     <li><b>关键词</b> — <code>ChatHook.EvaluateKeywords</code>：仅当 <code>settings.keywordEnabled</code> 为真时执行；用 <code>KeywordFilter.New(db.keywords):MatchAll(text)</code> 取命中列表的第一个词名。<strong>关键词不再折算分值</strong>，只决定拦不拦。</li>
     <li><b>行为评分</b> — 仅当 <code>settings.scoreEnabled</code> 为真时执行：新建 <code>ScoreEngine</code>、写入 <code>threshold</code> 与 <code>halfLifeMinutes</code>，取出 <code>db.scores[senderKey]</code>（不存在则新建），调用 <code>ScoreEngine.Evaluate</code>，并把 <code>entry.displayName</code> 补成显示名后写回存档。</li>
   </ol>
@@ -340,15 +340,15 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
 
 <section id="players">
   <h2 class="sec">6. 玩家名单（黑名单 / 白名单）</h2>
-  <p>两个名单共用 <code>Core/Blacklist.lua</code> 的容器实现，键统一「去首尾空白 + 转小写」。</p>
+  <p>两个名单共用 <code>Core/Blacklist.lua</code> 的容器实现，键是「玩家唯一键」：有 GUID 时就是 GUID，没有 GUID 时是 <code>name:</code> + 小写完整名。两个名单语义完全相同，都只认精确身份。</p>
   <table>
-    <thead><tr><th>语义</th><th>黑名单</th><th>白名单（<code>exactOnly = true</code>）</th></tr></thead>
+    <thead><tr><th>语义</th><th>黑名单</th><th>白名单</th></tr></thead>
     <tbody>
-      <tr><td>键形式</td><td>小写完整名；只填角色名也允许</td><td>小写<strong>完整名</strong>（含 realm），由右键菜单写入</td></tr>
-      <tr><td>查询「张三-甲服」</td><td>命中完整名；或命中只存了「张三」的条目（跨 realm 前缀匹配）</td><td>只命中完全相同的键</td></tr>
-      <tr><td>查询「张三」</td><td>命中任何以「张三-」开头的条目</td><td>不命中「张三-甲服」</td></tr>
-      <tr><td>优先级</td><td>最高，先于频道开关与豁免</td><td>紧随黑名单，同样先于频道开关与豁免</td></tr>
-      <tr><td>界面提示</td><td>列表显示显示名 + 完整键</td><td>列表显示显示名 + 完整键（让用户看清「张三」与「张三-服务器」是两条不同记录）</td></tr>
+      <tr><td>键形式</td><td>玩家唯一键：GUID，或 <code>name:</code> + 小写完整名（含 realm）</td><td>与黑名单相同</td></tr>
+      <tr><td>查询「张三-甲服」</td><td>GUID 键命中即命中（改名也不受影响）；只按名字登记的条目要求完整名完全相同</td><td>与黑名单相同</td></tr>
+      <tr><td>查询「张三」</td><td>不跨 realm 通配：不命中「张三-甲服」</td><td>同样不跨 realm 通配</td></tr>
+      <tr><td>优先级</td><td>最高，先于频道开关与豁免</td><td>紧随黑名单，同样先于频道开关与豁免；与黑名单同时命中时黑名单优先</td></tr>
+      <tr><td>界面提示</td><td>列表右侧显示「已绑定身份」或「仅按名字」</td><td>与黑名单相同</td></tr>
     </tbody>
   </table>
   <div class="note">
@@ -454,7 +454,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
 <section id="store">
   <h2 class="sec">9. 持久化与生命周期</h2>
   <ul>
-    <li><strong>时间基准</strong>：<code>ChatHook.Now()</code> 返回 <code>time()</code>（epoch 秒），<strong>不是</strong> <code>GetTime()</code>。<code>updated</code>、<code>recentTexts.last</code>、<code>recentTimes</code> 都会写进 SavedVariables，<code>GetTime()</code> 在客户端重启后归零会让跨会话比较全部失真。代价是 1 秒粒度，对 10 秒与 15 秒窗口足够。</li>
+    <li><strong>时间基准</strong>：<code>ChatHook.Now()</code> 返回 <code>time()</code>（epoch 秒），<strong>不是</strong> <code>GetTime()</code>。<code>updated</code>、<code>recentTexts.last</code>、<code>recentTimes</code> 都会写进 SavedVariables，<code>GetTime()</code> 在客户端重启后归零会让跨会话比较全部失真。代价是 1 秒粒度，对 10 秒级的窗口足够。</li>
     <li><strong>60 秒定时器</strong>（<code>C_Timer.NewTicker</code>）：衰减重基准化 + 删除跌破 0.5 分的记录 + 清理短窗口重复记录（<code>PruneRecentMessages</code>），避免 <code>db.recentMessages</code> 随玩家数无限增长。</li>
     <li><strong>登出</strong>：<code>PLAYER_LOGOUT</code> 时执行一次 <code>ScoreStore.Flush()</code>；SavedVariables 本身由客户端在登出时统一落盘。</li>
     <li><strong>可见列表</strong>：<code>ScoreStore.GetVisibleList</code> 按衰减后的分值降序返回（分值 ≥ 0.5 才可见），同分按 key 排序；不改动存档。</li>
@@ -494,15 +494,15 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <ul>
     <li>使用暴雪的临时聊天窗机制：<code>ChatTypeInfo["CHAT_WARDEN_FILTERED"]</code> 必须<strong>在任何 FCF 调用之前登记</strong>，否则 <code>FCF_SetTemporaryWindowType</code> 读不到 <code>r/g/b</code> 会直接报错中断整条创建流程。</li>
     <li>窗口由 <code>FCF_OpenTemporaryWindow</code> 创建，<code>FCF_SetWindowName(frame, "过滤信息", true)</code> 的第三个参数为真——窗口名只写进本窗口，不写进玩家的聊天窗口设置存档。</li>
-    <li>该窗口<strong>只读</strong>：输入框被隐藏并禁用，避免玩家在窗口里按回车发消息。</li>
+    <li>该窗口<strong>默认只读</strong>：输入框被隐藏，玩家在窗口里按回车不会发消息。<strong>但不禁用输入框</strong>——点击记录里的发送者名字时，客户端会照正常聊天窗的流程激活输入框并写入密语目标（<code>ChatFrameUtil.ActivateChat</code> → <code>editBox:Show()</code>），输入框被禁用的话密语正文就没法打完。</li>
     <li>显示条数与存档上限 <code>logLimit</code> 保持一致，否则回填记录会被窗口默认条数截断。</li>
     <li><code>Ensure()</code> 以 <code>frame.inUse</code> 判断窗口是否被玩家关闭过——关闭后必须重建，否则消息会写进看不见的隐藏窗口；不能用 <code>IsShown()</code> 判断，因为 <code>Toggle()</code> 主动隐藏时仍要继续静默写入。</li>
     <li>重建后从存档 <code>filteredLog</code> 回填最近记录，避免玩家看到空窗。</li>
   </ul>
-  <p>行格式：<code>[时间] [原因] 发送者 (频道) 正文</code>；原因按类型着色：关键词黄、评分橙、黑名单红、重复消息蓝。</p>
+  <p>行格式：<code>[时间] [原因] [发送者] (频道) 正文</code>；原因按类型着色：关键词黄、评分橙、黑名单红、重复消息蓝、间隔过短紫。发送者名字带<strong>职业色</strong>（<code>GetPlayerInfoByGUID</code> + <code>RAID_CLASS_COLORS</code>，拿不到职业就不着色），并且是 <code>GetPlayerLink</code> 生成的玩家链接——<strong>点击后弹出的玩家菜单与在正常聊天窗里点击玩家名完全一致</strong>（正常聊天窗的发送者名字用的也是 <code>GetPlayerLink</code>）。</p>
 
   <h3>10.3 玩家右键菜单</h3>
-  <p>聊天里的右键菜单由暴雪的好友框架弹出。插件对 <code>MENU_UNIT_FRIEND</code> 与 <code>MENU_UNIT_FRIEND_OFFLINE</code> 两个根描述符注册 <code>Menu.ModifyMenu</code>，追加三项：<strong>加入黑名单 / 加入白名单 / 加入关键词</strong>。该钩子对已生成与将来生成的菜单都持续生效，插件不需要自己弹菜单。</p>
+  <p>聊天里的右键菜单由暴雪的好友框架弹出。插件对 <code>MENU_UNIT_FRIEND</code> 与 <code>MENU_UNIT_FRIEND_OFFLINE</code> 两个根描述符注册 <code>Menu.ModifyMenu</code>，追加两项：<strong>加入黑名单 / 加入白名单</strong>。该钩子对已生成与将来生成的菜单都持续生效，插件不需要自己弹菜单。</p>
 </section>
 
 <section id="data">
@@ -542,7 +542,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <div class="card">
       <h4>设计上的取舍</h4>
       <ul>
-        <li><strong>插空格无法绕过</strong>：归一化删除全部空白，因此「求 带 本」与「求带本」同义。代价是仅差空白的正常发言在 15 秒内会被判为重复（如「好的 我知道了」紧接「好的我知道了」）。影响面很窄。</li>
+        <li><strong>插空格无法绕过</strong>：归一化删除全部空白，因此「求 带 本」与「求带本」同义。代价是仅差空白的正常发言在 10 秒内会被判为重复（如「好的 我知道了」紧接「好的我知道了」）。影响面很窄。</li>
         <li><strong>关键词不短路评分</strong>：让用户删词后历史行为仍然有效。</li>
         <li><strong>黑名单先于豁免</strong>：否则被豁免的玩家（好友 / 队友 / 已关闭的频道）会逃过黑名单。</li>
         <li><strong>先衰减后加分</strong>：存档只存「上次分值 + 时间戳」，读取时现算，不用定时器累减。</li>
@@ -573,7 +573,8 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <div class="note">
     <b>另外一处代码与文档的措辞差异：</b>
     ① <code>docs/scoring.md</code> 说重复内容「近 10 分钟内说过的一致」，代码常量 <code>REPEAT_WINDOW = 600</code> 秒，确为 10 分钟；
-    ② 原「垃圾联系方式」与「无意义字符」两条规则已从代码与文档中同时删除（<code>Core/ScoreEngine.lua</code> 的 <code>detectContact</code> / <code>detectGarbage</code> 已随之删除），不再有「6 位以上纯数字串」这类判定。
+    ② 原「垃圾联系方式」与「无意义字符」两条规则已从代码与文档中同时删除（<code>Core/ScoreEngine.lua</code> 的 <code>detectContact</code> / <code>detectGarbage</code> 已随之删除），不再有「6 位以上纯数字串」这类判定；
+    ③ 短窗口重复否决的窗口是 <strong>10 秒</strong>（<code>API/ChatHook.lua</code> 的 <code>DUPLICATE_WINDOW = 10</code>），README 与 <code>docs/</code> 下的描述均以 10 秒为准。
   </div>
 
   <h3>扩展点速查</h3>
