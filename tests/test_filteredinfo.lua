@@ -247,6 +247,24 @@ local function testFormatLineWrapsSenderInBrackets()
     H.assertContains(line, "[张三]", "发送者应带方括号")
     H.assertContains(line, "(综合频道)", "发送者后面是频道")
     H.assertContains(line, "求代练", "行尾是消息内容")
+    -- 格式串不给发送者位包括号（显示文本自带一层），否则真机上是「[[名字]]」
+    H.assertEqual(line:find("[[张三]]", 1, true), nil, "发送者不应出现两层方括号")
+end
+
+local function testFormattedLineHasSingleBracketAroundSender()
+    -- 完整链路：BuildSenderText 生成的链接显示文本自带一层括号，
+    -- FormatLine 不再叠加，渲染结果恰好是「[名字]」
+    local tab = makeTab()
+    withGlobals({
+        GetPlayerLink = function(name, display)
+            return "|Hfake:" .. name .. "|h" .. display .. "|h"
+        end,
+    }, function()
+        local senderText = tab.BuildSenderText("张三", "Player-1-2")
+        local line = tab.FormatLine("12:34:56", "keyword", "关键词:代练", senderText, "general", "求代练")
+        H.assertContains(line, "[张三]", "发送者应恰好一层方括号")
+        H.assertEqual(line:find("[[张三]]", 1, true), nil, "发送者不应出现两层方括号")
+    end)
 end
 
 local function testBuildSenderTextMakesPlayerLink()
@@ -409,6 +427,7 @@ testBuildPreviewTruncatesLongText()
 testBuildPreviewUsesReasonKeyWhenReasonMissing()
 testBuildPreviewKeepsNewestFirst()
 testFormatLineWrapsSenderInBrackets()
+testFormattedLineHasSingleBracketAroundSender()
 testBuildSenderTextMakesPlayerLink()
 testBuildSenderTextColorsByClass()
 testBuildSenderTextFallsBackWithoutClientApis()

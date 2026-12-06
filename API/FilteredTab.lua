@@ -101,7 +101,8 @@ function FilteredTab.BuildSenderText(sender, guid)
     return display
 end
 
--- 组装一行日志文本。发送者部分由调用方准备好（已带颜色与链接）。
+-- 组装一行日志文本。发送者部分由调用方准备好（自带一层方括号、颜色与链接），
+-- 格式串里不再给它包方括号，否则会显示成两层「[[名字]]」。
 function FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text)
     local color = REASON_COLORS[reasonKey] or "|cffffffff"
     local kindText = ns.Locale.KIND_NAMES[kind] or tostring(kind or "?")

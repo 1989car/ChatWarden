@@ -128,8 +128,10 @@ L.REASON_SCORE_FMT = "分值 %.1f ≥ %.0f"
 L.REASON_INTERVAL = "间隔过短"
 L.CONDENSE_PREFIX = "[精简] "
 L.CONDENSE_REPEAT_FMT = "%s ×%d"
--- 过滤信息窗口的行格式：时间、原因、发送者（带颜色与玩家链接）、频道、内容
-L.FILTERED_LOG_FORMAT = "[%s] [%s] [%s] (%s) %s"
+-- 过滤信息窗口的行格式：时间、原因、发送者、频道、内容。
+-- 发送者位不再包方括号：玩家链接的显示文本自带「[名字]」（与正常聊天窗一致），
+-- 这里再包一层会显示成「[[名字]]」。
+L.FILTERED_LOG_FORMAT = "[%s] [%s] %s (%s) %s"
 L.PLUGIN_ERROR = "ChatWarden 内部错误：%s"
 
 -- 过滤信息子分类（画布布局）：原因统计、颜色图例与只读预览
