@@ -116,6 +116,9 @@ local function onAddonLoaded()
     ns.SettingsPanel.Register()
     ns.ContextMenu.Register()
 
+    -- 小地图按钮：左键启停（图标颜色同步），右键打开设置面板
+    ns.MinimapButton.Init()
+
     -- 预热过滤信息窗口：避免第一次拦截消息时在聊天回调里创建聊天窗
     if db.settings.filteredTabEnabled then
         ns.FilteredTab.Ensure()

@@ -16,6 +16,7 @@ local TEST_FILES = {
     "tests.test_chathook",
     "tests.test_scorestore",
     "tests.test_filteredinfo",
+    "tests.test_minimapbutton",
 }
 
 for _, name in ipairs(TEST_FILES) do

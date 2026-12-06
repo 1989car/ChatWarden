@@ -71,6 +71,21 @@ end
 
 -- ---------- 垂直布局的代理设置 ----------
 
+-- 应用「启用插件」开关：写存档 + 启停聊天过滤器 + 同步小地图按钮颜色。
+-- 设置面板的复选框与小地图左键共用这一个入口，保证两条路径行为一致。
+function SettingsPanel.SetEnabled(newValue)
+    local value = db()
+    value.settings.enabled = newValue and true or false
+    if value.settings.enabled then
+        ns.ChatHook.Enable()
+    else
+        ns.ChatHook.Disable()
+    end
+    if ns.MinimapButton then
+        ns.MinimapButton.Refresh()
+    end
+end
+
 -- 值存放在 db.settings 的指定键上
 local function registerToggle(categoryTbl, key, label, tooltip, default)
     local function GetValue()
@@ -78,15 +93,11 @@ local function registerToggle(categoryTbl, key, label, tooltip, default)
         return value.settings[key] and true or false
     end
     local function SetValue(newValue)
-        local value = db()
-        value.settings[key] = newValue and true or false
         if key == "enabled" then
-            if value.settings.enabled then
-                ns.ChatHook.Enable()
-            else
-                ns.ChatHook.Disable()
-            end
+            SettingsPanel.SetEnabled(newValue)
+            return
         end
+        db().settings[key] = newValue and true or false
     end
     local setting = Settings.RegisterProxySetting(categoryTbl, "CHATWARDEN_" .. key,
         Settings.VarType.Boolean, label, default, GetValue, SetValue)

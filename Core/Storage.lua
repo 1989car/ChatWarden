@@ -75,6 +75,8 @@ local DEFAULT_SETTINGS = {
     logLimit = 200,
     minIntervalSamePlayer = 3,
     condenseEnabled = false,
+    -- 小地图按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。拖动时写回。
+    minimapAngle = 210,
     channels = DEFAULT_CHANNEL_FLAGS,
 }
 

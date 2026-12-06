@@ -159,6 +159,7 @@ API/                适配层（唯一接触游戏 API 的地方）
   ScoreStore.lua      评分记录周期清理、登出写盘、可见列表排序
   FilteredTab.lua     过滤信息聊天 tab 的创建、写入、清空、显隐
   ContextMenu.lua     向暴雪玩家菜单追加条目
+  MinimapButton.lua   小地图按钮：左键启停（颜色同步）、右键开设置、拖动定位
   SettingsPanel.lua   设置分类与四个列表编辑器
 tests/              离线断言（tests/run.lua 入口）</code></pre>
 
@@ -173,7 +174,8 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <tr><td><code>API/ChatHook.lua</code></td><td>注册 14 个聊天事件的过滤器；取值、去重、调度 Core 判定</td><td><code>Enable</code> / <code>Disable</code> / <code>OnDecision</code> / <code>BuildDecision</code> / <code>Now</code></td></tr>
       <tr><td><code>API/ScoreStore.lua</code></td><td>60 秒定时衰减重基准化、过期清理、可见列表排序</td><td><code>Start</code> / <code>Stop</code> / <code>Flush</code> / <code>PruneExpired</code> / <code>GetVisibleList</code></td></tr>
       <tr><td><code>API/FilteredTab.lua</code></td><td>暴雪临时聊天窗承载被拦截消息 + 存档 <code>filteredLog</code></td><td><code>Ensure</code> / <code>Write</code> / <code>Clear</code> / <code>Toggle</code> / <code>IsShown</code></td></tr>
-      <tr><td><code>API/SettingsPanel.lua</code></td><td>设置菜单：父分类常规项 + 5 个子分类 + 4 个列表编辑器</td><td><code>Register</code> / <code>Open</code> / <code>RebuildLists</code></td></tr>
+      <tr><td><code>API/SettingsPanel.lua</code></td><td>设置菜单：父分类常规项 + 5 个子分类 + 4 个列表编辑器；<code>SetEnabled</code> 是面板与小地图按钮共用的启停入口</td><td><code>Register</code> / <code>Open</code> / <code>SetEnabled</code> / <code>RebuildLists</code></td></tr>
+      <tr><td><code>API/MinimapButton.lua</code></td><td>小地图按钮：左键启停（图标颜色同步）、右键开设置、拖动沿小地图圆环定位（只存角度）</td><td><code>Init</code> / <code>Refresh</code> / <code>NormalizeAngle</code> / <code>PickTooltipAnchor</code></td></tr>
       <tr><td><code>API/ContextMenu.lua</code></td><td>右键玩家菜单追加「加入黑名单 / 白名单 / 关键词」</td><td><code>Register</code></td></tr>
     </tbody>
   </table>

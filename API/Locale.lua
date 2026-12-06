@@ -154,6 +154,17 @@ L.BUTTON_OPEN_FILTERED_TAB = "打开过滤信息 tab"
 L.BUTTON_CLEAR_LOG = "清空记录"
 L.BUTTON_CLEAR_LOG_CONFIRM = "确认清空？"
 
+-- 小地图按钮
+L.MINIMAP_STATUS_FORMAT = "状态：%s"
+L.MINIMAP_STATUS_ENABLED = "|cff00ff00已启用|r"
+L.MINIMAP_STATUS_DISABLED = "|cffff5030已停用|r"
+L.MINIMAP_HINT_LEFT = "|cffffd100左键：启用 / 停用|r"
+L.MINIMAP_HINT_RIGHT = "|cffffd100右键：打开设置|r"
+L.MINIMAP_HINT_DRAG = "|cffffd100拖动：调整位置|r"
+L.MINIMAP_TOGGLED_ON = "已启用聊天过滤。"
+L.MINIMAP_TOGGLED_OFF = "已停用聊天过滤。"
+L.MINIMAP_SETTINGS_COMBAT = "战斗中无法打开设置面板，请脱离战斗后再试。"
+
 -- 原因种类（键与 ChatHook 写出的 reasonKey 一致）：统计与图例共用
 L.REASON_LABEL = {
     keyword = "关键词",
