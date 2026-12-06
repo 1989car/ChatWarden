@@ -128,6 +128,8 @@ L.REASON_SCORE_FMT = "分值 %.1f ≥ %.0f"
 L.REASON_INTERVAL = "间隔过短"
 L.CONDENSE_PREFIX = "[精简] "
 L.CONDENSE_REPEAT_FMT = "%s ×%d"
+-- 发送者身份是机密值（聊天锁定期间收到）时的占位显示名
+L.SENDER_RESTRICTED = "（身份受限）"
 -- 过滤信息窗口的行格式：时间、原因、发送者、频道、内容。
 -- 发送者位不再包方括号：玩家链接的显示文本自带「[名字]」（与正常聊天窗一致），
 -- 这里再包一层会显示成「[[名字]]」。

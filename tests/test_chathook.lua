@@ -463,3 +463,129 @@ testCondenseSkipsWhisper()
 testCondenseSkipsPrivate()
 testCondenseKeepsNonRepeatingText()
 testCondenseSkipsWhenNotShorter()
+
+-- ---------- 过滤回调全路径（stub 游戏环境） ----------
+-- 回调本体依赖游戏全局（canaccessvalue / Ambiguate / ChatFrameUtil / time 等），
+-- 这里全部换成可替换的 stub，驱动 ChatHook.Enable() 注册出的真实回调，覆盖：
+--   1. 开「精简重复内容」后整段重复消息被改写（主链路回归）；
+--   2. 发送者身份是机密值（聊天锁定期间收到）时走受限身份路径：
+--      精简与关键词仍然生效，按人规则（登记/评分）全部跳过；
+--   3. 整条载荷都不可读时原样放行并计数；
+--   4. SecretStats 计数与查询。
+do
+    -- 保存并替换游戏全局；结束时逐项还原，避免影响后续测试文件
+    local saved = {}
+    local function stubGlobal(name, value)
+        saved[name] = _G[name]
+        _G[name] = value
+    end
+
+    local SECRET = "\1secret\1" -- canaccessvalue 对它返回 false 的哨兵值
+    stubGlobal("canaccessvalue", function(value)
+        return value ~= SECRET
+    end)
+    stubGlobal("Ambiguate", function(name) return name end)
+    stubGlobal("time", os.time)
+    stubGlobal("GetTime", function() return 1000 end)
+    stubGlobal("Enum", { PermanentChatChannelType = { Custom = 3 } })
+    stubGlobal("C_ChatInfo", {
+        GetGeneralChannelID = function() return 2 end,
+        GetChannelInfoFromIdentifier = function() return { channelType = 3 } end,
+    })
+    local captured = nil
+    stubGlobal("ChatFrameUtil", {
+        AddMessageEventFilter = function(_, callback) captured = callback end,
+        RemoveMessageEventFilter = function() end,
+    })
+
+    -- onChatEvent 会用到 ns.Storage / ns.Locale.SENDER_RESTRICTED，这里补齐
+    if not ns.Storage then
+        ns.Storage = H.loadModule("Core/Storage.lua")
+    end
+    ns.Locale.SENDER_RESTRICTED = "（身份受限）"
+
+    local function callFilter(text, playerName, lineID, event)
+        return { captured(nil, event or "CHAT_MSG_SAY", text,
+            playerName, "通用", "测试频道", playerName, "", 37, 9, "大脚世界频道",
+            1, lineID, 0, "Player-1096-00000001", nil, nil) }
+    end
+
+    ChatHook.Enable()
+    H.assertTrue(captured ~= nil, "Enable 后应能取到注册的过滤回调")
+
+    -- 1) 正常发送者：开了精简后整段重复消息应被改写
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.condenseEnabled = true
+    _G.ChatWardenDB.settings.minIntervalSamePlayer = 0
+    local normal = callFilter(string.rep("刷屏", 15), "张三", 111)
+    H.assertFalse(normal[1] == true, "整段重复消息不应被拦截")
+    H.assertEqual(normal[2], "[精简] 刷屏 ×15", "整段重复消息应被改写成摘要")
+    H.assertTrue(next(_G.ChatWardenDB.players) ~= nil, "正常消息应登记发送者身份")
+
+    -- 2) 受限身份：名字不可读但文本可读，精简仍然生效，身份不登记
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.condenseEnabled = true
+    local statsBefore = ChatHook.SecretStats().restrictedSender
+    local restricted = callFilter(string.rep("广告", 20), SECRET, 222, "CHAT_MSG_CHANNEL")
+    H.assertFalse(restricted[1] == true, "受限身份的普通消息不应被拦截")
+    H.assertEqual(restricted[2], "[精简] 广告 ×20", "受限身份的整段重复消息应被精简改写")
+    local playersAfter = 0
+    for _ in pairs(_G.ChatWardenDB.players) do playersAfter = playersAfter + 1 end
+    H.assertEqual(playersAfter, 0, "受限身份不应登记进玩家表")
+    H.assertEqual(ChatHook.SecretStats().restrictedSender, statsBefore + 1,
+        "受限身份路径应累计 restrictedSender 计数")
+
+    -- 3) 受限身份 + 命中关键词：仍然拦截（文本级规则）
+    local keywordHit = callFilter("代练看这里 " .. string.rep("广告", 15), SECRET, 333, "CHAT_MSG_CHANNEL")
+    H.assertTrue(keywordHit[1] == true, "受限身份命中关键词的消息应被拦截")
+    H.assertEqual(ChatHook.SecretStats().restrictedSender, statsBefore + 2,
+        "关键词路径同样应累计 restrictedSender 计数")
+
+    -- 4) 整条载荷不可读：原样放行并计数
+    local lockedBefore = ChatHook.SecretStats().lockedAll
+    local locked = callFilter(SECRET, SECRET, 444)
+    H.assertNil(locked[1], "载荷整体不可读时应放行且不改写")
+    H.assertEqual(#locked, 0, "载荷整体不可读时不应回传参数")
+    H.assertEqual(ChatHook.SecretStats().lockedAll, lockedBefore + 1,
+        "载荷整体不可读应累计 lockedAll 计数")
+
+    H.assertNotNil(ChatHook.SecretStats(), "SecretStats 应可查询")
+
+    -- 5) 多聊天框重放：同一条消息在第二个及之后的聊天框回调时，
+    --    必须重放第一个聊天框的决定（旧实现按原文放行，被拦/被改写的消息会漏出来）
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.condenseEnabled = true
+
+    -- 5a. 拦截重放：命中关键词的消息在两个聊天框都被拦
+    local firstBlock = callFilter("代练速来", "李四", 555, "CHAT_MSG_CHANNEL")
+    H.assertTrue(firstBlock[1] == true, "第一个聊天框应拦截关键词消息")
+    local secondBlock = callFilter("代练速来", "李四", 555, "CHAT_MSG_CHANNEL")
+    H.assertTrue(secondBlock[1] == true, "第二个聊天框必须重放拦截决定，不能放行原文")
+
+    -- 5b. 改写重放：整段重复消息在两个聊天框得到同一份摘要
+    local firstRewrite = callFilter(string.rep("刷屏", 15), "王五", 666, "CHAT_MSG_CHANNEL")
+    H.assertEqual(firstRewrite[2], "[精简] 刷屏 ×15", "第一个聊天框应改写")
+    local secondRewrite = callFilter(string.rep("刷屏", 15), "王五", 666, "CHAT_MSG_CHANNEL")
+    H.assertEqual(secondRewrite[2], "[精简] 刷屏 ×15", "第二个聊天框必须重放改写结果")
+
+    -- 5c. 重放不重复记账：评分只在第一帧做，重放不新增评分记录
+    local scoreEntries = 0
+    for _ in pairs(_G.ChatWardenDB.scores) do scoreEntries = scoreEntries + 1 end
+    callFilter(string.rep("刷屏", 15), "王五", 666, "CHAT_MSG_CHANNEL")
+    local scoreEntriesAfter = 0
+    for _ in pairs(_G.ChatWardenDB.scores) do scoreEntriesAfter = scoreEntriesAfter + 1 end
+    H.assertEqual(scoreEntriesAfter, scoreEntries, "重放不应新增评分记录")
+
+    -- 5d. 受限身份路径的重放：第二个聊天框同样得到改写结果
+    local rFirst = callFilter(string.rep("广告", 20), SECRET, 777, "CHAT_MSG_CHANNEL")
+    H.assertEqual(rFirst[2], "[精简] 广告 ×20", "受限身份第一帧应改写")
+    local rSecond = callFilter(string.rep("广告", 20), SECRET, 777, "CHAT_MSG_CHANNEL")
+    H.assertTrue(rSecond[1] ~= true, "受限身份重放不应拦截")
+    H.assertEqual(rSecond[2], "[精简] 广告 ×20", "受限身份第二帧必须重放改写结果")
+
+    -- 还原全局
+    for name, value in pairs(saved) do
+        _G[name] = value
+    end
+    _G.ChatWardenDB = nil
+end

@@ -36,6 +36,21 @@ local seenOrder = {}
 local seenHead = 1
 local SEEN_LIMIT = 200
 
+-- 机密值统计（本会话累计，诊断用；/reload 后归零）：
+--   lockedAll        —— 整条载荷都不可读（聊天锁定期间收到的消息），只能原样放行；
+--   restrictedSender —— 文本可读但发送者身份不可读，走了受限身份路径。
+-- 玩家消息在过图读图等受限状态到达时，客户端会把载荷换成机密值（见 api 手册
+-- CHAT_MSG_* 的 SecretInChatMessagingLockdown 标记），这是「刷屏没有被拦/精简」
+-- 的已知来源之一；这两个计数用来在事后确认它真的发生过。
+local secretStats = { lockedAll = 0, restrictedSender = 0 }
+
+-- 受限身份路径用的占位玩家键：身份不可读时没有真实键可写进判定记录。
+function ChatHook.SecretStats()
+    return secretStats
+end
+
+local RESTRICTED_SENDER_KEY = "restricted"
+
 -- 频道键的上一份结果：连续消息通常来自同一个事件和频道，记住即可。
 local lastChannelEvent = nil
 local lastChannelName = nil
@@ -71,13 +86,21 @@ function ChatHook.DedupeKey(event, sender, text, lineID, now, channelBaseName)
         .. ":" .. tostring(math.floor(now or 0))
 end
 
--- 去重记录。seenOrder 是定长环形缓冲：写满后覆盖最旧的一条，
+-- 去重记录：键 → 决策记录 { discard = boolean, args = table|nil }。
+-- 同一条消息会在每个聊天框各回调一次；只有第一个处理的聊天框做完整判定，
+-- 之后的聊天框重放这份决定——否则被拦的消息会在第 2 个及之后的聊天框
+-- 按原文漏出来，精简改写同理。args 为 nil 表示「放行不改写」。
+-- PENDING 是占位哨兵：键已认领、决定还没写回（回调是同步的，正常到不了），
+-- 防御未来的重入改动。seenOrder 是定长环形缓冲：写满后覆盖最旧的一条，
 -- 不用 table.remove(seenOrder, 1)——那会把整张表搬一遍，每条消息都是 O(n)。
-local function markSeen(key)
+local PENDING = {}
+
+-- 认领一个键。返回 false 表示不是第一个处理的聊天框，调用方应重放决定。
+local function claimSeen(key)
     if seenKeys[key] then
         return false
     end
-    seenKeys[key] = true
+    seenKeys[key] = PENDING
     local evicted = seenOrder[seenHead]
     if evicted ~= nil then
         seenKeys[evicted] = nil
@@ -88,6 +111,27 @@ local function markSeen(key)
         seenHead = 1
     end
     return true
+end
+
+-- 写回第一个聊天框的决定。
+local function storeOutcome(key, discard, args)
+    seenKeys[key] = { discard = discard and true or false, args = args }
+end
+
+-- 重放决定：true = 拦截；false, ... = 改写回传；nil = 放行不改写。
+local function replayOutcome(key)
+    local record = seenKeys[key]
+    if record == nil or record == PENDING then
+        -- 占位还没填（同步流程里不该发生）：保守放行
+        return nil
+    end
+    if record.discard then
+        return true
+    end
+    if record.args then
+        return false, unpack(record.args, 1, 14)
+    end
+    return nil
 end
 
 -- 载荷里的 GUID 在聊天锁定期间可能是机密值，对它做任何字符串操作都可能报错。
@@ -579,51 +623,70 @@ function ChatHook.IsEnabled()
     return registered
 end
 
-local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
-    local db = ns.Storage.GetDB()
-    -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
-    -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
-    if type(db) ~= "table" or type(db.settings) ~= "table" or type(db.scores) ~= "table" then
-        return
-    end
-    local settings = db.settings
-    if not settings.enabled then
-        return
+-- 受限身份路径：文本可读，但发送者名字（arg2）是机密值。
+-- 只做文本级的两件事——关键词拦截与整段重复精简；凡是按人算的规则
+-- （名单、评分、去重窗口、最小间隔、身份登记）都没有可用的发送者键，全部跳过。
+-- 机密值上不允许做取长度、取子串这类字符串操作，因此本路径绝不碰 arg2。
+-- 返回值形状与 onChatEvent 一致：true=拦截；false, ...=改写回传；nil=放行不改写。
+local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
+        arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
+    -- 频道字段（arg9）同样可能不可读：读不了就不做频道判定，Policy 会按
+    -- 「其它区域频道」这一保守值处理，精简与关键词对它依然生效。
+    local kind
+    if canaccessvalue(arg9) then
+        kind = ns.Policy.Classify(event, channelContext(arg7, arg9))
+    else
+        kind = ns.Policy.Classify(event, nil)
     end
 
-    -- 机密值保护：聊天锁定期间消息内容不可读，直接放行
-    if not canaccessvalue(arg1) or not canaccessvalue(arg2) then
-        return
-    end
-
-    local text = arg1
-    -- arg2 是完整名（跨服带 realm），arg12 是发送者 GUID。
-    -- 内部键用 pid（GUID 优先），显示用完整名。
-    local guid = accessibleGuid(arg12)
-    local pid, fullName, shortName = normalizeSender(arg2, guid)
-    if not pid then
+    if not ns.Policy.ShouldInspect(kind, settings, nil) then
         return
     end
 
-    local now = ChatHook.Now()
-
-    -- 登记玩家身份：名字 → GUID 的对应关系，之后可以在设置面板里按名字反查身份。
-    -- pid 已经算过了，传进去省一次重复的规范化。
-    if ns.PlayerRegistry then
-        ns.PlayerRegistry.Touch(db, guid, fullName, shortName, now, pid)
+    -- 去重只靠可读字段拼键：lineID 不可读时退回文本。
+    -- 同一条消息会在每个聊天框各回调一次，只有第一个做完整判定，其余重放决定。
+    local key
+    if canaccessvalue(arg11) and (arg11 or 0) ~= 0 then
+        key = tostring(event) .. ":" .. tostring(arg11)
+    else
+        key = tostring(event) .. ":t:" .. tostring(arg1)
+    end
+    if not claimSeen(key) then
+        return replayOutcome(key)
     end
 
-    -- 名单里「只按名字登记」的条目，等这个玩家的 GUID 已知后升级成 GUID 条目。
-    ChatHook.UpgradeNameEntries(db, pid, fullName, guid)
-
-    -- 旧版评分记录按小写完整名索引，这里并到 GUID 键上（改名也不丢历史分值）。
-    ChatHook.MigrateLegacyScores(db, pid, fullName, now, settings.halfLifeMinutes)
-
-    local key = ChatHook.DedupeKey(event, pid, text, arg11, now, arg9)
-    if not markSeen(key) then
-        return
+    local discard = false
+    local args = nil
+    local blockedName = ChatHook.EvaluateKeywords(db, settings, arg1)
+    if blockedName then
+        ChatHook.NotifyDecisions(makeDecision(kind, RESTRICTED_SENDER_KEY,
+            ns.Locale.SENDER_RESTRICTED, arg1,
+            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0))
+        discard = true
+    else
+        -- 精简改写：BuildTransformedArgs 只看文本（arg1），对机密值的其余参数
+        -- 原样回传，不做任何加工——客户端自己会处理它们。
+        args = ChatHook.BuildTransformedArgs(kind,
+            { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
+            settings.condenseEnabled)
     end
+    storeOutcome(key, discard, args)
+    if discard then
+        return true
+    end
+    if args then
+        -- unpack 的上界必须写死 14：机密值参数可能让 #out 取到错误长度
+        return false, unpack(args, 1, 14)
+    end
+end
 
+-- 第一帧的完整判定：只有第一个收到这条消息的聊天框走这里，
+-- 之后同键的回调直接重放它的决定（见 onChatEvent 末尾的 claim/store/replay）。
+-- 返回 discard（是否拦截）与 args（改写后的 14 参数表，nil = 放行不改写）。
+-- 只在这一个地方写过滤日志（NotifyDecisions）与行为状态（Sample / MarkAccepted），
+-- 保证多聊天框不会重复记账、重复扣分。
+local function decideFirstFrame(db, settings, event, pid, fullName, shortName, guid, text, now,
+        arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
     local kind = ns.Policy.Classify(event, channelContext(arg7, arg9))
 
     -- 黑名单优先于一切：设计 §3.2 第 7 步要求它先于豁免判定，
@@ -636,7 +699,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return true
     end
     if verdict == "allow" then
-        return
+        return false
     end
 
     -- 豁免判定只有开了「豁免好友」才用得到发送者信息；
@@ -646,7 +709,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         senderInfo = senderExemptions(shortName, guid)
     end
     if not ns.Policy.ShouldInspect(kind, settings, senderInfo) then
-        return
+        return false
     end
 
     local behaviorNow = ChatHook.BehaviorNow()
@@ -677,9 +740,77 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
         settings.condenseEnabled)
     if transformed then
+        return false, transformed
+    end
+    return false
+end
+
+local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    local db = ns.Storage.GetDB()
+    -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
+    -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
+    if type(db) ~= "table" or type(db.settings) ~= "table" or type(db.scores) ~= "table" then
+        return
+    end
+    local settings = db.settings
+    if not settings.enabled then
+        return
+    end
+
+    -- 机密值保护：聊天锁定期间（过图读图等受限状态）消息内容不可读，只能原样放行。
+    -- 文本可读但发送者身份不可读时，走受限身份路径：关键词与精简照常生效，
+    -- 按人统计的规则跳过（见 handleRestrictedSender）。
+    if not canaccessvalue(arg1) then
+        secretStats.lockedAll = secretStats.lockedAll + 1
+        return
+    end
+    if not canaccessvalue(arg2) then
+        secretStats.restrictedSender = secretStats.restrictedSender + 1
+        return handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
+            arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
+    end
+
+    local text = arg1
+    -- arg2 是完整名（跨服带 realm），arg12 是发送者 GUID。
+    -- 内部键用 pid（GUID 优先），显示用完整名。
+    local guid = accessibleGuid(arg12)
+    local pid, fullName, shortName = normalizeSender(arg2, guid)
+    if not pid then
+        return
+    end
+
+    local now = ChatHook.Now()
+
+    -- 登记玩家身份：名字 → GUID 的对应关系，之后可以在设置面板里按名字反查身份。
+    -- pid 已经算过了，传进去省一次重复的规范化。
+    if ns.PlayerRegistry then
+        ns.PlayerRegistry.Touch(db, guid, fullName, shortName, now, pid)
+    end
+
+    -- 名单里「只按名字登记」的条目，等这个玩家的 GUID 已知后升级成 GUID 条目。
+    ChatHook.UpgradeNameEntries(db, pid, fullName, guid)
+
+    -- 旧版评分记录按小写完整名索引，这里并到 GUID 键上（改名也不丢历史分值）。
+    ChatHook.MigrateLegacyScores(db, pid, fullName, now, settings.halfLifeMinutes)
+
+    -- 同一条消息会在每个聊天框各回调一次。只有第一个处理的聊天框做完整判定；
+    -- 其余聊天框必须重放同一个决定——拦截要一起拦、改写要一起改，
+    -- 否则被拦的消息会在第二个聊天框按原文漏出来（多 tab 看同一频道时）。
+    local key = ChatHook.DedupeKey(event, pid, text, arg11, now, arg9)
+    if not claimSeen(key) then
+        return replayOutcome(key)
+    end
+
+    local discard, args = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
+        text, now, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    storeOutcome(key, discard, args)
+    if discard then
+        return true
+    end
+    if args then
         -- unpack 的上界必须写死 14：args 里可能含 nil（普通玩家的 arg13 就是 nil），
-        -- 用 #out 取长度会被 nil 截断，导致参数个数不对。
-        return false, unpack(transformed, 1, 14)
+        -- 用 #args 取长度会被 nil 截断，导致参数个数不对。
+        return false, unpack(args, 1, 14)
     end
 end
 

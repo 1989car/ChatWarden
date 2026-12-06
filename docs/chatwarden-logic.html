@@ -250,8 +250,8 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">机密值检查</span><span class="tag pass">不可读则放行</span>
-      <div class="f">canaccessvalue(arg1) and canaccessvalue(arg2)</div>
-      <div>聊天锁定 / 战斗中消息正文与发送者可能不可读，此时直接放行，不做判定。</div>
+      <div class="f">canaccessvalue(arg1)，不可读再走受限身份路径</div>
+      <div>过图读图等受限状态（聊天锁定）下整条载荷都是机密值，此时直接放行并计入 <code>SecretStats.lockedAll</code>——这是「有的刷屏没被拦/没被精简」的已知来源：客户端对 Lua 隐藏了内容，任何插件都无法处理。文本可读但发送者名字不可读时走受限身份路径：关键词拦截与整段重复精简照常生效，按人统计的规则（名单、评分、去重窗口、间隔、身份登记）跳过，计数见 <code>SecretStats.restrictedSender</code>，两个数字都会出现在 <code>/chatwarden status</code> 的输出里。</div>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">规范化发送者</span>
@@ -259,9 +259,9 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <div>载荷里是带 realm 的完整名：<code>senderKey</code> = 小写完整名（评分记录与名单按它索引），<code>displayName</code> = <code>Ambiguate(name, "none")</code> 去 realm 后缀（界面显示用）。</div>
     </div>
     <div class="arrow">↓</div>
-    <div class="step"><span class="t">会话内去重</span><span class="tag pass">重复则放行</span>
-      <div class="f">ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9)</div>
-      <div>键优先用 <code>lineID</code>：<code>event:lineID:频道基础名</code>；没有 lineID 时退化为 <code>event:sender:text:秒级时间戳</code>。拼进频道基础名是为了区分「综合频道与某自定义频道里的同号消息」。去重表只在内存里，上限 200 条。</div>
+    <div class="step"><span class="t">会话内去重</span><span class="tag pass">重复则重放决定</span>
+      <div class="f">ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9) → claimSeen / replayOutcome</div>
+      <div>同一条消息会在每个聊天框各回调一次：只有第一个处理的聊天框做完整判定（拦截 / 改写 / 放行），之后的聊天框重放同一份决定——被拦的消息在所有聊天框都不显示，<code>[精简]</code> 摘要各框一致，评分与过滤日志只在第一帧记账。键优先用 <code>lineID</code>：<code>event:lineID:频道基础名</code>；没有 lineID 时退化为 <code>event:sender:text:秒级时间戳</code>。拼进频道基础名是为了区分「综合频道与某自定义频道里的同号消息」。决策表只在内存里，上限 200 条。</div>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">频道分类</span>
@@ -556,7 +556,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
         <li>此客户端没有 <code>SetPlaceholderText</code>，输入框占位提示用独立标签代替。</li>
         <li>过滤 tab 依赖 <code>ChatTypeInfo</code> 的注册时机，早于任何 FCF 调用。</li>
         <li>无 <code>ADDON_ENABLED</code> / <code>ADDON_DISABLED</code> 事件，启用状态由设置项直接驱动 <code>Enable/Disable</code>。</li>
-        <li>未读消息时 <code>canaccessvalue</code> 为假 → 放行，是聊天锁定 / 战斗中的安全退路。</li>
+        <li>过图读图期间收到的消息载荷是机密值（聊天锁定），文本都读不了 → 放行，计入 <code>SecretStats</code>；只对这类消息生效不到，属于客户端限制。</li>
       </ul>
     </div>
   </div>

@@ -138,6 +138,13 @@ local function printStatus()
         tostring(settings.enabled), tostring(settings.keywordEnabled),
         tostring(settings.scoreEnabled), tostring(settings.filteredTabEnabled),
         settings.threshold, settings.halfLifeMinutes))
+    -- 机密值计数：过图读图等受限状态收到的消息客户端不给内容，插件只能放行。
+    -- 这两个数字用来解释「刚才那几条刷屏为什么没被拦/没被精简」。
+    if ns.ChatHook.SecretStats then
+        local stats = ns.ChatHook.SecretStats()
+        printToPlayer(string.format("机密值消息：整条不可读 %d 条，受限身份 %d 条",
+            stats.lockedAll, stats.restrictedSender))
+    end
     local list = ns.ScoreStore.GetVisibleList(db, ns.ChatHook.Now())
     printToPlayer(string.format("评分记录 %d 条", #list))
     for i = 1, math.min(#list, 5) do
