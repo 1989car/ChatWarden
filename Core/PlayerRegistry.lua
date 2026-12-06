@@ -149,6 +149,20 @@ function PlayerRegistry.Touch(db, guid, fullName, shortName, now, pid)
     return pid, record
 end
 
+-- 从玩家键取 GUID。
+-- 键本身就是 GUID 时直接返回；「name:」开头的名字键要查登记表（登记过才有 GUID）。
+-- 用途：过滤信息窗口要给发送者名字上职业色并做成玩家链接，两样都需要 GUID。
+function PlayerRegistry.GuidFromPid(db, pid)
+    if type(pid) ~= "string" or pid == "" then
+        return nil
+    end
+    if string.sub(pid, 1, #NAME_PREFIX) ~= NAME_PREFIX then
+        return pid
+    end
+    local record = PlayerRegistry.Get(db, pid)
+    return record and record.guid or nil
+end
+
 -- 取登记记录。
 function PlayerRegistry.Get(db, pid)
     if type(db) ~= "table" or type(db.players) ~= "table" then

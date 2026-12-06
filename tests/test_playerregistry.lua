@@ -97,6 +97,15 @@ local function testLegacyScoreKeysIncludeAliases()
     H.assertTrue(found["李四-甲"] == true, "应包含当前名字")
 end
 
+local function testGuidFromPid()
+    local db = newDB()
+    PlayerRegistry.Touch(db, GUID_A, "张三-甲", "张三", 100)
+    H.assertEqual(PlayerRegistry.GuidFromPid(db, GUID_A), GUID_A, "GUID 键直接返回 GUID")
+    H.assertEqual(PlayerRegistry.GuidFromPid(db, "name:李四-甲"), nil, "没登记过的名字键取不到 GUID")
+    H.assertEqual(PlayerRegistry.GuidFromPid(db, ""), nil, "空键取不到 GUID")
+    H.assertEqual(PlayerRegistry.GuidFromPid(db, nil), nil, "nil 键取不到 GUID")
+end
+
 local function testNormalizeIdentityDropsLegacyEntries()
     local db = {
         blacklist = {
@@ -148,5 +157,6 @@ testResolveUnknown()
 testFindByFullName()
 testLegacyScoreKeysIncludeAliases()
 testNormalizeIdentityDropsLegacyEntries()
+testGuidFromPid()
 testForgetRemovesNameIndex()
 testPruneKeepsTableBounded()

@@ -68,18 +68,56 @@ local function formatTime()
     return date("%H:%M:%S")
 end
 
--- 写一行到窗口。窗口与存档记录的格式必须一致，因此统一走这里。
-local function addLine(target, timeText, reasonKey, reason, sender, kind, text)
+-- 发送者名字的显示文本：套上职业色，并做成可点击的玩家链接。
+--
+-- 链接由客户端自己的 GetPlayerLink 生成——正常聊天窗里发送者名字用的也是这个函数，
+-- 因此点击行为（弹出玩家菜单：密语、加好友、屏蔽等）与正常聊天窗完全一致。
+-- 颜色取职业色：GetPlayerInfoByGUID 拿不到职业时保持原样，
+-- 与正常聊天窗「拿不到职业就不着色」的兜底一致。
+--
+-- guid 拿不到（只有名字键）时仍会生成链接：GetPlayerLink 内部按名字解析，
+-- 解析不出就退化成名字链接，点击行为与正常聊天窗同样一致。
+function FilteredTab.BuildSenderText(sender, guid)
+    local name = sender or "?"
+    local colored = name
+
+    if guid and type(GetPlayerInfoByGUID) == "function" and RAID_CLASS_COLORS then
+        local ok, _, englishClass = pcall(GetPlayerInfoByGUID, guid)
+        if ok and englishClass then
+            local classColor = RAID_CLASS_COLORS[englishClass]
+            if classColor and classColor.WrapTextInColorCode then
+                colored = classColor:WrapTextInColorCode(colored)
+            end
+        end
+    end
+
+    local display = "[" .. colored .. "]"
+    if type(GetPlayerLink) == "function" then
+        local ok, link = pcall(GetPlayerLink, name, display)
+        if ok and type(link) == "string" and link ~= "" then
+            return link
+        end
+    end
+    return display
+end
+
+-- 组装一行日志文本。发送者部分由调用方准备好（已带颜色与链接）。
+function FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text)
     local color = REASON_COLORS[reasonKey] or "|cffffffff"
     local kindText = ns.Locale.KIND_NAMES[kind] or tostring(kind or "?")
-    target:AddMessage(string.format(
+    return string.format(
         ns.Locale.FILTERED_LOG_FORMAT,
         tostring(timeText or formatTime()),
         color .. tostring(reason) .. "|r",
-        tostring(sender or "?"),
+        tostring(senderText or "?"),
         kindText,
         tostring(text or "")
-    ))
+    )
+end
+
+-- 写一行到窗口。窗口与存档记录的格式必须一致，因此统一走这里。
+local function addLine(target, timeText, reasonKey, reason, senderText, kind, text)
+    target:AddMessage(FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text))
 end
 
 -- 重建窗口后回填存档里的最近记录（最多 logLimit 条），避免玩家看到一个空窗。
@@ -93,7 +131,13 @@ local function backfill(target)
     end
     for i = first, #log do
         local entry = log[i]
-        addLine(target, entry.timeText, entry.reasonKey, entry.reason, entry.sender,
+        -- 存档里存过格式化好的发送者文本就直接用（颜色与链接与当初一致）；
+        -- 旧存档没有这个字段时按现在的规则重新生成。
+        local senderText = entry.senderText
+        if type(senderText) ~= "string" or senderText == "" then
+            senderText = FilteredTab.BuildSenderText(entry.sender, entry.guid)
+        end
+        addLine(target, entry.timeText, entry.reasonKey, entry.reason, senderText,
             entry.channel, entry.text)
     end
 end
@@ -120,10 +164,13 @@ function FilteredTab.Ensure()
     FCF_SetWindowName(frame, ns.Locale.TAB_NAME, true)
     _G[GLOBAL_FRAME_NAME] = frame
 
-    -- 该窗口只用于查看：隐藏并禁用输入框，避免玩家在窗口里按回车发消息
+    -- 该窗口默认只用于查看：隐藏输入框，避免玩家在窗口里按回车发消息。
+    --
+    -- 但不禁用输入框：点击记录里的发送者名字时，客户端会照正常聊天窗的流程
+    -- 激活这个输入框并把密语目标写进去（ChatFrameUtil.ActivateChat → editBox:Show()），
+    -- 输入框被禁用的话玩家就没法把密语正文打完，右键菜单那条路也会跟着受影响。
     if frame.editBox then
         frame.editBox:Hide()
-        frame.editBox:SetEnabled(false)
     end
 
     -- 显示条数与存档上限一致，否则回填的记录会被窗口自己的默认条数截断
@@ -153,23 +200,34 @@ function FilteredTab.Write(decision)
     local limit = current.settings.logLimit or 200
     local target = FilteredTab.Ensure()
 
+    -- 发送者的 GUID：玩家键本身就是 GUID 时直接取到，
+    -- 只有名字键时才需要查登记表。职业色与玩家链接都靠它。
+    local guid = nil
+    if ns.PlayerRegistry and ns.PlayerRegistry.GuidFromPid then
+        guid = ns.PlayerRegistry.GuidFromPid(current, decision.senderKey)
+    end
+    local senderText = FilteredTab.BuildSenderText(decision.sender, guid)
+
     if target then
         -- 窗口显示条数与存档上限保持一致
         if target.SetMaxLines then
             target:SetMaxLines(limit)
         end
-        addLine(target, timeText, decision.reasonKey, decision.reason, decision.sender,
+        addLine(target, timeText, decision.reasonKey, decision.reason, senderText,
             decision.kind, decision.text)
     end
 
     -- 即使窗口创建失败也要记账，避免「记录」随界面故障一起丢失。
-    -- timeText / reasonKey 为窗口重建后的回填服务（时间与原因颜色）。
+    -- timeText / reasonKey 为窗口重建后的回填服务（时间与原因颜色）；
+    -- senderText 存格式化后的发送者（带颜色与链接），sender 存纯名字给预览用。
     current.filteredLog[#current.filteredLog + 1] = {
         time = now,
         timeText = timeText,
         reasonKey = decision.reasonKey,
         channel = decision.kind,
         sender = decision.sender,
+        senderText = senderText,
+        guid = guid,
         text = decision.text,
         reason = decision.reason,
     }

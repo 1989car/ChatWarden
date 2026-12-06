@@ -128,7 +128,8 @@ L.REASON_SCORE_FMT = "分值 %.1f ≥ %.0f"
 L.REASON_INTERVAL = "间隔过短"
 L.CONDENSE_PREFIX = "[精简] "
 L.CONDENSE_REPEAT_FMT = "%s ×%d"
-L.FILTERED_LOG_FORMAT = "[%s] [%s] %s (%s) %s"
+-- 过滤信息窗口的行格式：时间、原因、发送者（带颜色与玩家链接）、频道、内容
+L.FILTERED_LOG_FORMAT = "[%s] [%s] [%s] (%s) %s"
 L.PLUGIN_ERROR = "ChatWarden 内部错误：%s"
 
 -- 过滤信息子分类（画布布局）：原因统计、颜色图例与只读预览
@@ -138,7 +139,7 @@ L.FILTERED_PREVIEW_TITLE = "最近记录预览（只读，最新在前）"
 L.FILTERED_PREVIEW_EMPTY = "还没有被拦截的记录。"
 L.FILTERED_PREVIEW_SUMMARY = "预览最近 %d 条 / 存档共 %d 条"
 -- 预览行左半段：时间、原因、发送者
-L.FILTERED_PREVIEW_META_FORMAT = "[%s] [%s] %s"
+L.FILTERED_PREVIEW_META_FORMAT = "[%s] [%s] [%s]"
 L.FILTERED_DISABLED_HINT = "「启用过滤信息 tab」已关闭：新的拦截消息不再记录。"
 L.FILTERED_TAB_OPENED_HINT = "过滤信息 tab 已打开（若被设置面板挡住，关闭设置面板即可看到）。"
 L.FILTERED_TAB_OPEN_FAILED = "过滤信息 tab 打不开：聊天窗口没能创建。"

@@ -125,7 +125,7 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 `FCF_OpenTemporaryWindow("CHAT_WARDEN_FILTERED", nil, DEFAULT_CHAT_FRAME)` 创建的是带标签的临时聊天窗，创建后必须做三件事：
 
 1. `FCF_SetWindowName(frame, "过滤信息", true)`——第三个参数 `doNotSave` 为真，否则窗口名会被写进玩家的聊天窗口设置存档。
-2. 隐藏并禁用 `frame.editBox`——否则玩家在窗口里按回车会走到 `SendChatMessage` 并失败。
+2. 隐藏 `frame.editBox`——否则玩家在窗口里按回车会走到 `SendChatMessage` 并失败。**不要禁用它**：点击记录里的发送者名字时，客户端会照正常聊天窗的流程激活输入框并写入密语目标（`ChatFrameUtil.ActivateChat` → `editBox:Show()`），输入框被禁用的话密语正文就打完不了。
 3. 不注册任何消息组——`CHAT_WARDEN_FILTERED` 不在 `ChatTypeGroup` 里，`AddMessageGroup` 是空操作，窗口内容完全由插件写入。
 
 关闭「启用过滤信息 tab」只是停止写入，不销毁窗口。窗口被玩家关闭后 `frame.inUse` 会变回 false，下次写入时 `FilteredTab.Ensure()` 会重新取一个临时窗（FCF 会复用已关闭的那个）并把存档里最近 `logLimit` 条记录回填进去，避免玩家看到空窗；窗口显示条数同样用 `SetMaxLines(logLimit)` 对齐存档上限。

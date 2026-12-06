@@ -17,10 +17,41 @@ local function makeTab(log, settings)
             EnsureDefaults = function() end,
         },
         ChatHook = { Now = function() return 1000000 end },
+        -- 身份表：测试里把玩家键直接当 GUID 用
+        PlayerRegistry = {
+            GuidFromPid = function(_, pid) return pid end,
+        },
     }
     H.loadModuleWithNS("API/Locale.lua", ns)
     H.loadModuleWithNS("API/FilteredTab.lua", ns)
     return ns.FilteredTab, ns.Locale
+end
+
+-- 临时替换全局（客户端 API），结束后恢复
+local function withGlobals(overrides, fn)
+    local saved = {}
+    for key, value in pairs(overrides) do
+        saved[key] = rawget(_G, key)
+        _G[key] = value
+    end
+    local ok, err = pcall(fn)
+    for key in pairs(overrides) do
+        _G[key] = saved[key]
+    end
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- 假聊天窗：只实现写消息要用到的接口
+local function fakeChatFrame()
+    local frame = { lines = {} }
+    function frame:AddMessage(line)
+        self.lines[#self.lines + 1] = line
+    end
+    function frame:SetMaxLines() end
+    frame.inUse = true
+    return frame
 end
 
 -- 造一条存档记录
@@ -205,6 +236,126 @@ local function testBuildPreviewKeepsNewestFirst()
     H.assertEqual(rows[2].text, "旧", "较旧的排在第二行")
 end
 
+-- ---------- 行格式与发送者显示 ----------
+
+local function testFormatLineWrapsSenderInBrackets()
+    local tab = makeTab()
+    local line = tab.FormatLine("12:34:56", "keyword", "关键词:代练", "[张三]", "general", "求代练")
+
+    H.assertContains(line, "[12:34:56]", "行首应是时间")
+    H.assertContains(line, "[|cffffd100关键词:代练|r]", "原因应带方括号与颜色")
+    H.assertContains(line, "[张三]", "发送者应带方括号")
+    H.assertContains(line, "(综合频道)", "发送者后面是频道")
+    H.assertContains(line, "求代练", "行尾是消息内容")
+end
+
+local function testBuildSenderTextMakesPlayerLink()
+    local tab = makeTab()
+    withGlobals({
+        GetPlayerLink = function(name, display)
+            return "|Hfake:" .. name .. "|h" .. display .. "|h"
+        end,
+    }, function()
+        local text = tab.BuildSenderText("张三", "Player-1-2")
+        H.assertContains(text, "|Hfake:张三|h", "发送者应做成玩家链接")
+        H.assertContains(text, "[张三]", "链接显示文本应带方括号")
+    end)
+end
+
+local function testBuildSenderTextColorsByClass()
+    local tab = makeTab()
+    local colors = {
+        MAGE = {
+            WrapTextInColorCode = function(_, text)
+                return "|cff0070dd" .. text .. "|r"
+            end,
+        },
+    }
+    withGlobals({
+        GetPlayerInfoByGUID = function()
+            return "法师", "MAGE"
+        end,
+        RAID_CLASS_COLORS = colors,
+    }, function()
+        local text = tab.BuildSenderText("张三", "Player-1-2")
+        H.assertContains(text, "|cff0070dd张三|r", "发送者应按职业上色")
+    end)
+end
+
+local function testBuildSenderTextFallsBackWithoutClientApis()
+    local tab = makeTab()
+    -- 客户端 API 缺失时不能报错：退回「[名字]」
+    local text = tab.BuildSenderText("张三", "Player-1-2")
+    H.assertEqual(text, "[张三]", "没有客户端 API 时应退回纯文本")
+end
+
+local function testWriteStoresSenderTextAndGuid()
+    local tab = makeTab()
+    local frame = fakeChatFrame()
+    withGlobals({
+        date = function()
+            return "12:34:56"
+        end,
+        FCF_OpenTemporaryWindow = function()
+            return frame
+        end,
+        FCF_SetWindowName = function() end,
+        GetPlayerLink = function(name, display)
+            return "|Hfake:" .. name .. "|h" .. display .. "|h"
+        end,
+    }, function()
+        tab.Write({
+            blocked = true,
+            reasonKey = "keyword",
+            reason = "关键词:代练",
+            sender = "张三",
+            senderKey = "Player-1-2",
+            kind = "general",
+            text = "求代练",
+        })
+    end)
+    _G.ChatWardenFilteredFrame = nil
+
+    local record = db.filteredLog[1]
+    H.assertNotNil(record, "写入后存档里应有记录")
+    H.assertEqual(record.sender, "张三", "存档应存纯名字（预览用）")
+    H.assertContains(record.senderText, "[张三]", "存档应存格式化后的发送者")
+    H.assertEqual(record.guid, "Player-1-2", "存档应存 GUID")
+    H.assertContains(frame.lines[1], "[张三]", "窗口里写出的行应带方括号发送者")
+end
+
+local function testBackfillUsesStoredSenderText()
+    local tab = makeTab({
+        {
+            time = 1,
+            timeText = "12:34:56",
+            reasonKey = "keyword",
+            reason = "关键词:代练",
+            channel = "general",
+            sender = "张三",
+            senderText = "[已存文本]",
+            guid = "Player-1-2",
+            text = "求代练",
+        },
+    })
+    local frame = fakeChatFrame()
+    withGlobals({
+        date = function()
+            return "12:34:56"
+        end,
+        FCF_OpenTemporaryWindow = function()
+            return frame
+        end,
+        FCF_SetWindowName = function() end,
+    }, function()
+        tab.Ensure()
+    end)
+    _G.ChatWardenFilteredFrame = nil
+
+    H.assertEqual(#frame.lines, 1, "重建窗口应回填一条记录")
+    H.assertContains(frame.lines[1], "[已存文本]", "回填应沿用存档里的发送者文本")
+end
+
 -- ---------- UTF-8 截断 ----------
 
 local function testTruncateCharsCountsChineseAsOneChar()
@@ -257,6 +408,12 @@ testBuildPreviewProvidesMetaAndText()
 testBuildPreviewTruncatesLongText()
 testBuildPreviewUsesReasonKeyWhenReasonMissing()
 testBuildPreviewKeepsNewestFirst()
+testFormatLineWrapsSenderInBrackets()
+testBuildSenderTextMakesPlayerLink()
+testBuildSenderTextColorsByClass()
+testBuildSenderTextFallsBackWithoutClientApis()
+testWriteStoresSenderTextAndGuid()
+testBackfillUsesStoredSenderText()
 testTruncateCharsCountsChineseAsOneChar()
 testTruncateCharsHandlesAscii()
 testTruncateCharsOnNonString()
