@@ -33,11 +33,11 @@ ChatWarden 在功能覆盖、单条消息性能、架构可测性与工程质量
 | 覆盖频道 | 14 个事件，含 `CHAT_MSG_INSTANCE_CHAT`、`CHAT_MSG_OFFICER`、`CHAT_MSG_RAID_LEADER`、`CHAT_MSG_COMMUNITIES_CHANNEL`（`API/ChatHook.lua:16-31`） | 4 档预设集合，每档最多 8 个事件（`Modules/Message.lua:21-59`）；从不覆盖实例聊天、官员频道、团长频道 |
 | 频道粒度 | 每个频道独立开关 | 只能整体切 4 档，无法单独配置某个频道 |
 | 关键词系统 | 有：内置 7 条 + 用户可编辑，含「包含 / 整词」两种模式与 UTF-8 中文词边界 | **完全没有**，全仓库无关键词相关代码 |
-| 硬性重复规则 | 同一玩家 15 秒内同文本，第 2 条直接拦（`API/ChatHook.lua:187-220`） | 依赖画像统计，没有固定时间窗的硬规则 |
+| 硬性重复规则 | 同一玩家 10 秒内同文本，第 2 条直接拦（`API/ChatHook.lua:383-423`） | 依赖画像统计，没有固定时间窗的硬规则 |
 | 评分信号 | 5 类：重复内容、变体内容、刷屏速率、链接、周期刷屏（`Core/ScoreEngine.lua`） | 6 张查表信号：bot、小时速率、总速率、链接、图标、相似刷屏（`Modules/FilterProcessor.lua:1272-1558`） |
 | 分数衰减 | 半衰期衰减，默认 30 分钟，可配 1–60（`Core/ScoreEngine.lua:254-274`） | 靠 `feature_score_keep_time` 的分值保留期做迟滞（`Modules/FilterProcessor.lua:1248-1269`） |
 | 好友豁免 | 好友 + 公会成员 + 队伍 / 团队全员自动豁免（`API/ChatHook.lua:88-102`） | 仅好友（`IsFriend`），公会与团队成员不豁免 |
-| 黑名单 / 白名单 | 黑名单跨 realm 前缀匹配；白名单严格精确匹配 | 有；`AcamarAPIHelper.IsBlock` 收 GUID、`IsBL` 收短名，两者键空间不一致 |
+| 黑名单 / 白名单 | 两者都只认同一个玩家：GUID 优先，拿不到 GUID 时退回「小写完整名」，不跨 realm、不跨改名 | 有；`AcamarAPIHelper.IsBlock` 收 GUID、`IsBL` 收短名，两者键空间不一致 |
 | 最小间隔限制 | 无 | 有：同玩家 / 同消息最小间隔（`Modules/FilterProcessor.lua:823-860`），默认关闭 |
 | 周期采样识别 | 无 | 有：识别固定周期刷屏（`Modules/FilterProcessor.lua:1039-1072`） |
 | 消息精简 / 改写 | 不改写原消息 | 有：`remove_dups_fast` 去重后加 `[RW] ` 前缀（`Modules/Message.lua:75`） |
@@ -61,7 +61,7 @@ ChatWarden 的链路是「逐条消息、确定性、可解释」，命中即返
    ├─ 白名单命中 ────────────────────────→ 放行
    ├─ Policy.ShouldInspect（私密频道 / 豁免对象）→ 放行
    │
-   ├─ 15 秒内同文本重复 ─────────────────→ 拦截（仍继续计分）
+   ├─ 10 秒内同文本重复 ────────────────→ 拦截（仍继续计分）
    ├─ 关键词命中 ─────────────────────────→ 拦截（仍继续计分）
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值 → 拦截
 ```
@@ -114,7 +114,7 @@ Acamar 的链路是「先画像、后判定」，且画像与判定跨消息、�
 - 解释器：系统 Lua 5.1，直接 `loadfile` 双方真实源码运行，不做改写。
 - Acamar 侧需要 mock 的部分：`LibStub`（`AceLocale-3.0` / `AceGUI-3.0` / `AceDB-3.0` 等）、`C_Timer`、`time` / `date`、`UnitGUID`、`GetPlayerInfoByGUID`、好友列表 API。Acamar 的 `FilterProcessor` 强依赖 `Message.lua` 留下的全局 `msgdata`，基准中须先注入该全局才能调用其入口。
 - 每项测量独立进程，测时关闭 GC，各取 20000 次样。
-- ChatWarden 侧时钟按每条消息 +1 秒推进，贴近真实消息间隔；否则 15 秒重复窗口不裁剪，重复检测会退化成 O(n²)，测出来的数字没有意义。
+- ChatWarden 侧时钟按每条消息 +1 秒推进，贴近真实消息间隔；否则 10 秒重复窗口不裁剪，重复检测会退化成 O(n²)，测出来的数字没有意义。
 
 ### 偏差方向
 

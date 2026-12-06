@@ -215,8 +215,8 @@ local function testDuplicateWithinWindowIsBlocked()
     local settings = decisionSettings()
     H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000),
         "第一条不应被拦")
-    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1010)
-    H.assertNotNil(second, "15 秒内的相同消息应被拦")
+    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1003)
+    H.assertNotNil(second, "10 秒内的相同消息应被拦")
     H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
     H.assertEqual(second.reason, "重复消息", "拦截原因文案应来自 Locale")
 end
@@ -225,8 +225,8 @@ local function testDuplicateOutsideWindowPasses()
     local db = duplicateDb()
     local settings = decisionSettings()
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000)
-    local later = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1016)
-    H.assertNil(later, "超过 15 秒的相同消息不应被拦")
+    local later = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1011)
+    H.assertNil(later, "超过 10 秒的相同消息不应被拦")
 end
 
 local function testSpacedTextIsDuplicate()
@@ -234,7 +234,7 @@ local function testSpacedTextIsDuplicate()
     local db = duplicateDb()
     local settings = decisionSettings()
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求带本", 1000)
-    local spaced = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1010)
+    local spaced = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1003)
     H.assertNotNil(spaced, "仅差空白的消息应被判为重复")
     H.assertEqual(spaced.reasonKey, "duplicate", "原因应为重复消息")
 end
@@ -245,7 +245,7 @@ local function testDuplicateWorksWhenScoringDisabled()
     settings.scoreEnabled = false
     settings.keywordEnabled = false
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1005)
+    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
     H.assertNotNil(second, "关闭评分与关键词后短窗口仍应生效")
     H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
 end
@@ -258,8 +258,8 @@ end
 
 local function testPruneKeepsFreshEntries()
     local db = { recentMessages = {
-        ["张三-甲"] = { ["新消息"] = 2990, ["旧消息"] = 1000 },
-        ["李四-甲"] = { ["新消息"] = 2995 },
+        ["张三-甲"] = { ["新消息"] = 2998, ["旧消息"] = 1000 },
+        ["李四-甲"] = { ["新消息"] = 2999 },
     } }
     H.assertEqual(ChatHook.PruneRecentMessages(db, 3000), 0, "没有整条过期的玩家时不应计数")
     H.assertNotNil(db.recentMessages["张三-甲"]["新消息"], "窗口内的条目应保留")
@@ -283,17 +283,17 @@ local function testDuplicateStillAccumulatesScore()
     local db = duplicateDb()
     local settings = decisionSettings()
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1010)
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
     H.assertTrue(db.scores["张三-甲"].score > 0, "重复消息也应累积评分")
 end
 
 local function testDuplicateRefreshesTimestamp()
-    -- 0 秒、14 秒、28 秒：第 3 条距第 1 条已超窗口，但只要命中时刷新时间戳就仍应被拦
+    -- 0 秒、7 秒、14 秒：第 3 条距第 1 条已超窗口，但只要命中时刷新时间戳就仍应被拦
     local db = duplicateDb()
     local settings = decisionSettings()
     ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1014)
-    local third = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1028)
+    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1007)
+    local third = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1014)
     H.assertNotNil(third, "命中后刷新时间戳，持续刷屏者每次都应被拦")
     H.assertEqual(third.reasonKey, "duplicate", "第 3 条原因也应为重复消息")
 end

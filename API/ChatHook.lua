@@ -44,7 +44,7 @@ local lastChannelKey = nil
 -- 当前时间戳。抽成函数便于测试替换。
 -- 用 epoch 秒而不是 GetTime()：updated、recentTexts.last、recentTimes 都会写进
 -- SavedVariables，GetTime() 在客户端重启后归零，会让跨会话的比较全部失真。
--- 代价是 1 秒粒度，对 10 秒与 15 秒的窗口足够。
+-- 代价是 1 秒粒度，对 10 秒级的窗口足够。
 function ChatHook.Now()
     return time()
 end
@@ -380,10 +380,10 @@ function ChatHook.MigrateLegacyScores(db, pid, fullName, now, halfLifeMinutes)
     return merged
 end
 
--- 短窗口重复否决：同一玩家在 15 秒内发两条归一化后完全相同的消息，第 2 条直接拦。
+-- 短窗口重复否决：同一玩家在 10 秒内发两条归一化后完全相同的消息，第 2 条直接拦。
 -- 记录放在独立的 db.recentMessages 里，不跟评分记录共用——评分记录会被
 -- ScoreStore 的清理删掉，且关闭自动评分时根本不更新。
-local DUPLICATE_WINDOW = 15
+local DUPLICATE_WINDOW = 10
 
 -- 返回 true 表示本次命中重复。命中时同样更新时间戳，
 -- 这样持续刷屏者每次都会被拦，而不是隔一条放行一次。
