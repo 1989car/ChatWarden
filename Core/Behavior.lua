@@ -158,8 +158,11 @@ end
 
 -- 少于这么多字符不值得压缩（压缩后的前缀与计数会吃掉收益）
 local CONDENSE_MIN_LENGTH = 30
--- 候选周期上限：超过这个长度的重复单元不压缩（压缩后几乎不省空间）
-local CONDENSE_MAX_PERIOD = 16
+-- 候选周期上限：超过这个长度的重复单元不压缩。
+-- 真实刷屏常见「短语 + 长填充符」形态，单元可达几十个字符
+-- （实例：塑造者之台来个N + 18 个波浪线 = 25 字符），16 挡不住这类消息；
+-- 48 已覆盖 255 字节聊天上限内还能完整重复两次的实用单元。
+local CONDENSE_MAX_PERIOD = 48
 
 -- 按 UTF-8 切分字符（Core 层自带，不依赖 ScoreEngine）
 local function utf8Chars(text)

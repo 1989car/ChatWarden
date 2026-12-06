@@ -169,11 +169,24 @@ local function testCondenseCountsUnitsNotBytes()
     H.assertEqual(result.count, 15, "次数应按重复单元的个数算，而不是字节数")
 end
 
+local function testCondenseLongFillerUnit()
+    Behavior.Reset()
+    -- 真实案例（综合频道招募刷屏）：重复单元 = 短语 + 18 个波浪线，共 25 个字符。
+    -- 周期超过旧的 CONDENSE_MAX_PERIOD=16 时整条不精简，这里锁住该回归。
+    local unit = "塑造者之台来个N" .. string.rep("~", 18)
+    local result = Behavior.Condense(repeatText(unit, 6) .. "塑造者之台来个N~")
+    H.assertNotNil(result, "「短语 + 长填充符」的整段重复应被压缩")
+    H.assertEqual(result.head, unit, "重复单元应是「塑造者之台来个N + 波浪线」")
+    H.assertEqual(result.count, 6, "重复次数应是 6")
+    H.assertEqual(result.tail, "塑造者之台来个N~", "不完整的尾组应原样保留")
+end
+
 testCondenseRejectsShortText()
 testCondenseChineseRepetition()
 testCondenseKeepsTail()
 testCondenseRejectsNonRepeatingText()
 testCondenseCountsUnitsNotBytes()
+testCondenseLongFillerUnit()
 
 -- ---------- 追踪条目数量有界 ----------
 
