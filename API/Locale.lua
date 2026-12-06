@@ -106,6 +106,9 @@ L.SLASH_RESET_DONE = "评分记录已清空。"
 L.SLASH_USAGE_RESET = "用法：%s reset scores"
 -- 斜杠命令改名提示（只显示一次）
 L.SLASH_RENAMED_NOTICE = "斜杠命令已改为 %s：原来的 /cw 与游戏自带的密语命令同名，会导致点击聊天里的玩家名无法进入密语。"
+-- 命令名变化提示：第 1 个 %s 是现在的命令，第 2 个是上次生效的命令。
+-- 变化原因可能不止「被其它插件占用」（也可能是候选顺序调整），措辞不下结论。
+L.SLASH_CHANGED_NOTICE_FMT = "ChatWarden 斜杠命令变更为 %s（原为 %s）。"
 -- 玩家键值升级为 GUID 后的一次性提示：旧的按名字存储的名单条目已丢弃
 L.MIGRATE_IDENTITY_NOTICE = "玩家标识已升级为 GUID：旧的名单条目（按名字存储）已清空，需要重新添加；评分记录已自动合并。"
 

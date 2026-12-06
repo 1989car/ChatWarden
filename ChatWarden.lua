@@ -12,7 +12,7 @@ ns.addonName = ADDON_NAME
 -- 命令（SLASH_WHISPER1）：插件若也占用它，聊天里点击玩家名时客户端发来的
 -- "/cw 名字" 就进不了密语模式，只会在输入框里留下一行文字。注册前先扫描
 -- 客户端已登记的命令名，挑一个没有被占用的。
-local SLASH_COMMAND_CANDIDATES = { "/chatwarden", "/cwz", "/cwarden" }
+local SLASH_COMMAND_CANDIDATES = { "/cwz", "/cwarden", "/chatwarden" }
 
 -- 扫一遍全局里所有 SLASH_* 命令名，收集已占用的（值都是命令字符串）。
 -- 客户端自带的命令（/cw、/w、/密语 等）在插件加载前就已经定义好，
@@ -84,6 +84,18 @@ local function onAddonLoaded()
     if not db.settings.slashCommandNotice and ns.Locale and ns.Locale.SLASH_RENAMED_NOTICE then
         db.settings.slashCommandNotice = true
         printToPlayer(string.format(ns.Locale.SLASH_RENAMED_NOTICE, ns.SlashCommand))
+    end
+
+    -- 记住本次生效的命令名：下次加载若变了（候选被其它插件抢占后换名），
+    -- 不能静默——改名提示只在首装出现过一次，老用户早忘了，换了名连备选都想不起来。
+    -- 旧存档只有上面的布尔标记，没有本字段：首次对比按 nil 处理，静默补记，不打扰。
+    if db.settings.slashCommand ~= ns.SlashCommand then
+        local previous = db.settings.slashCommand
+        db.settings.slashCommand = ns.SlashCommand
+        if previous and ns.Locale and ns.Locale.SLASH_CHANGED_NOTICE_FMT then
+            printToPlayer(string.format(ns.Locale.SLASH_CHANGED_NOTICE_FMT,
+                ns.SlashCommand, previous))
+        end
     end
 
     -- 玩家键值升级为 GUID：旧存档里「按名字存储」的名单条目永远匹配不上，

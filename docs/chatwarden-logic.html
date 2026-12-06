@@ -222,15 +222,15 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     </div>
   </div>
 
-  <h3>斜杠命令（<code>/chatwarden</code>）</h3>
+  <h3>斜杠命令（<code>/cwz</code>）</h3>
   <table>
     <thead><tr><th>命令</th><th>行为</th></tr></thead>
     <tbody>
-      <tr><td><code>/chatwarden</code></td><td>打开设置菜单（<code>Settings.OpenToCategory</code>）</td></tr>
-      <tr><td><code>/chatwarden tab</code></td><td>切换「过滤信息」聊天 tab 的显示</td></tr>
-      <tr><td><code>/chatwarden status</code></td><td>打印开关状态、阈值、半衰期与评分记录前 5 名</td></tr>
-      <tr><td><code>/chatwarden reset scores</code></td><td>清空全部评分记录（等同立即解除所有屏蔽）</td></tr>
-      <tr><td><code>/chatwarden test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的链接拦截</td></tr>
+      <tr><td><code>/cwz</code></td><td>打开设置菜单（<code>Settings.OpenToCategory</code>）</td></tr>
+      <tr><td><code>/cwz tab</code></td><td>切换「过滤信息」聊天 tab 的显示</td></tr>
+      <tr><td><code>/cwz status</code></td><td>打印开关状态、阈值、半衰期与评分记录前 5 名</td></tr>
+      <tr><td><code>/cwz reset scores</code></td><td>清空全部评分记录（等同立即解除所有屏蔽）</td></tr>
+      <tr><td><code>/cwz test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的链接拦截</td></tr>
     </tbody>
   </table>
 </section>
@@ -253,7 +253,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">机密值检查</span><span class="tag pass">不可读则放行</span>
       <div class="f">canaccessvalue(arg1)，不可读再走受限身份路径</div>
-      <div>过图读图等受限状态（聊天锁定）下整条载荷都是机密值，此时直接放行并计入 <code>SecretStats.lockedAll</code>——这是「有的刷屏没被拦/没被精简」的已知来源：客户端对 Lua 隐藏了内容，任何插件都无法处理。文本可读但发送者名字不可读时走受限身份路径：关键词拦截与整段重复精简照常生效，按人统计的规则（名单、评分、去重窗口、间隔、身份登记）跳过，计数见 <code>SecretStats.restrictedSender</code>，两个数字都会出现在 <code>/chatwarden status</code> 的输出里。</div>
+      <div>过图读图等受限状态（聊天锁定）下整条载荷都是机密值，此时直接放行并计入 <code>SecretStats.lockedAll</code>——这是「有的刷屏没被拦/没被精简」的已知来源：客户端对 Lua 隐藏了内容，任何插件都无法处理。文本可读但发送者名字不可读时走受限身份路径：关键词拦截与整段重复精简照常生效，按人统计的规则（名单、评分、去重窗口、间隔、身份登记）跳过，计数见 <code>SecretStats.restrictedSender</code>，两个数字都会出现在 <code>/cwz status</code> 的输出里。</div>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">规范化发送者</span>

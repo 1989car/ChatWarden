@@ -1,6 +1,6 @@
 # 设置项说明
 
-设置入口：游戏「设置 → 插件 → ChatWarden」，或输入 `/chatwarden`。父分类 ChatWarden 自身直接显示常规内容（六个开关、四个滑块、频道开关），下挂「关键词」「自动评分」「黑名单」「白名单」「过滤信息」五个子分类。
+设置入口：游戏「设置 → 插件 → ChatWarden」、输入 `/cwz`，或小地图按钮右键（见[小地图按钮](#小地图按钮)）。父分类 ChatWarden 自身直接显示常规内容（六个开关、四个滑块、频道开关），下挂「关键词」「自动评分」「黑名单」「白名单」「过滤信息」五个子分类。
 
 所有设置存放在账号级存档 `ChatWardenDB.settings` 下，换角色不丢失；改动立即生效并写入存档，没有「应用」按钮。
 
@@ -16,11 +16,11 @@
 | 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
 | 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分。作用于所有受检频道（综合、其它区域、自定义频道、说、喊、密语），公共频道同样豁免 | `Core/Policy.lua` 的 `ShouldInspect` |
 | 精简重复内容 | `condenseEnabled` | 关 | 开启后把整段重复的发言压缩成一行摘要显示（如 `[精简] 刷屏 ×15`）。只影响公共频道与喊话，密语与私密频道不压缩。压缩后不比原文短就不改写。过图读图期间收到的消息受客户端机密值保护（聊天锁定）：整条不可读时无法精简，发送者名字不可读但正文可读时仍会精简（受限身份路径） | `API/ChatHook.lua` 的 `BuildTransformedArgs` 与受限身份路径，`Core/Behavior.lua` 的 `Condense` |
-| 小地图按钮位置 | `minimapAngle` | 210 | 按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。设置面板里没有对应控件，由拖动写入 | `API/MinimapButton.lua` |
 | 屏蔽阈值 | `threshold` | 20 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
 | 半衰期（分钟） | `halfLifeMinutes` | 30 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
 | 过滤记录条数上限 | `logLimit` | 200 | 过滤 tab 与存档 `filteredLog` 最多保留的条数，范围 50–500 | `API/FilteredTab.lua` 的 `Write` |
 | 同玩家最小间隔 | `minIntervalSamePlayer` | 3 | 同一玩家两次发言的最小间隔秒数，范围 0–60，0 表示关闭。被拦下的发言不刷新计时，所以持续刷屏的人必须真的等一会儿 | `Core/Behavior.lua` 的 `CheckInterval`/`MarkAccepted` |
+| 小地图按钮位置 | `minimapAngle` | 210 | 按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。设置面板里没有对应控件，由拖动写入 | `API/MinimapButton.lua` |
 
 行为规则（最小间隔、节奏采样、重复内容压缩）的状态只存在于内存，客户端重启即清空，不写进存档；写进存档的只有上面那两个设置项本身。
 
@@ -120,3 +120,4 @@
 - **拖动**：按住左键沿小地图边框拖，按钮跟随光标绕环转动，松开时把光标相对小地图中心的角度写进 `settings.minimapAngle`（默认 210，即左下角）。拖完松手不会误触发一次开关（松手事件被 `dragged` 标记吃掉，下次按下复位）。
 - **悬停 tooltip**：显示标题、当前状态（已启用绿色 / 已停用红色）与三条操作提示；位置按按钮角度指向圆心一侧，避免被小地图贴图或屏幕边缘挡住。
 - 定位算法与 LibDBIcon 一致：按钮挂在 `Minimap` 上，存档里只存角度，落点 = 小地图中心 + 半径 78px × (cos, sin)。换 UI 缩放不需要重新定位。
+

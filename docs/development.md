@@ -37,7 +37,7 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 
 1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时推荐用下面的 link 模式，免拷贝）。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
-3. 用 `/chatwarden status` 确认设置与评分概览，`/chatwarden tab` 确认过滤窗口能显示。
+3. 用 `/cwz status` 确认设置与评分概览，`/cwz tab` 确认过滤窗口能显示。
 4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（六个开关、四个滑块、频道开关），五个子分类（过滤信息、关键词、自动评分、黑名单、白名单）都在、两级折叠正常。
 5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
 
@@ -154,7 +154,7 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 
 国服客户端的密语命令就是 `/cw`（`SLASH_WHISPER1`）。插件若也注册 `/cw`，`hash_ChatTypeInfoList["/CW"]` 会从 `WHISPER` 变成插件自己的键：点击聊天里的玩家名时，客户端走 `ChatFrameUtil.SendTellWithMessage` 把 `/cw 名字` 送进输入框（`ChatFrameEditBox.lua` 的 `ParseText` → `HandleChatType` → `ProcessChatType`），拿到的聊天类型不存在就直接返回，密语模式进不去，只在输入框里留下一行字。
 
-因此 `ChatWarden.lua` 在文件开头先扫一遍 `_G` 里所有 `SLASH_*` 全局，挑一个没被占用的命令名（当前是 `/chatwarden`，备选 `/cwz`、`/cwarden`），注册时只写 `SLASH_CHATWARDEN1` 与 `SlashCmdList["CHATWARDEN"]`。改名时要同步 `API/Locale.lua` 的用法提示、`README.md` 与 `docs/` 里的命令表。
+因此 `ChatWarden.lua` 在文件开头先扫一遍 `_G` 里所有 `SLASH_*` 全局，挑一个没被占用的命令名（候选顺序 `/cwz` → `/cwarden` → `/chatwarden`，正常生效 `/cwz`），注册时只写 `SLASH_CHATWARDEN1` 与 `SlashCmdList["CHATWARDEN"]`。改名时要同步 `API/Locale.lua` 的用法提示、`README.md` 与 `docs/` 里的命令表。
 
 运行时改 `hash_ChatTypeInfoList` 修不好这个问题：输入框每次解析命令前都会重新调用 `ChatFrameUtil.ImportAllListsToHash()`，覆盖会被重建。
 
