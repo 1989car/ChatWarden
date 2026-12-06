@@ -18,9 +18,9 @@
 | 1.1 | 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时可用 link 模式的目录联接，见 [开发与测试](development.md#link-模式开发流程)），确认 `ChatWarden.toc` 在该目录根部；角色选择界面打开「插件」列表 | 列表中出现 ChatWarden，未被标记为过期或不兼容，勾选状态可以保存 | |
 | 1.2 | 进入游戏并执行 `/reload` | 无 Lua 报错弹窗；聊天框没有出现 `ChatWarden 内部错误：...` | |
 | 1.3 | 执行 `/chatwarden status` | 输出 `ChatWarden: 启用=true 关键词=true 评分=true 过滤tab=true 阈值=20 半衰期=30分钟`，下一行是 `评分记录 0 条` | |
-| 1.4 | 退出客户端，打开 `WTF/Account/<账号>/SavedVariables/ChatWardenDB.lua` | 文件存在；`version = 3`；含 `settings`、`keywords`（7 条内置词：`代练`、`代打`、`工作室`、`外挂`、`脚本`、`代售`、`秒团`，均为 `type = "包含"`、`builtin = true`，不带 `action` / `weight`）、`removedBuiltin`、`blacklist`、`whitelist`、`scores`、`filteredLog`；`keywords` 的键全是词名，不含数字下标 | |
+| 1.4 | 退出客户端，打开 `WTF/Account/<账号>/SavedVariables/ChatWardenDB.lua` | 文件存在；`version = 4`；含 `settings`、`keywords`（7 条内置词：`代练`、`代打`、`工作室`、`外挂`、`脚本`、`代售`、`秒团`，均为 `type = "包含"`、`builtin = true`，不带 `action` / `weight`）、`removedBuiltin`、`blacklist`、`whitelist`、`scores`、`filteredLog`；`keywords` 的键全是词名，不含数字下标 | |
 | 1.5 | 打开「设置 → 插件」找到 ChatWarden | 点击 ChatWarden 即显示常规内容（六个开关、四个滑块、频道开关），其下能展开「过滤信息」「关键词」「自动评分」「黑名单」「白名单」五个子分类 | |
-| 1.6 | 用 0.1.0（v1 存档）升级后登录，执行 `/reload` | 无报错；用户自建的关键词仍为拦截；`version` 变为 3；其余设置不变 | |
+| 1.6 | 用 0.1.0（v1 存档）升级后登录，执行 `/reload` | 无报错；用户自建的关键词仍为拦截；`version` 变为 4；其余设置不变 | |
 | 1.7 | 用旧版存档（`keywords` 是数组形态，如 `{ {word="代练", score=2, action="block"} }`）升级后登录，执行 `/reload`，再打开「设置 → 插件 → ChatWarden → 关键词」 | 无 `attempt to compare string with number` 报错；列表按名称正常排序显示；退出客户端后存档里 `keywords` 的数字下标已消失，词条只剩 `type` / `builtin` 两个字段 | |
 
 ## 2. 关键词过滤
