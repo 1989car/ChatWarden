@@ -32,42 +32,11 @@ local BUTTON_WIDTH_ACTION = 64   -- 黑名单
 local BUTTON_GAP = 4
 
 local function db()
-    local value = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(value)
-    return value
+    return ns.Storage.ActiveDB()
 end
 
--- 玩家键 → GUID。GUID 键本身就是 GUID；「name:」开头的名字键没有 GUID。
-local function guidOf(value, key)
-    if not ns.PlayerRegistry or type(key) ~= "string" then
-        return nil
-    end
-    local record = ns.PlayerRegistry.Get(value, key)
-    if record and record.guid then
-        return record.guid
-    end
-    if string.sub(key, 1, 5) ~= "name:" and ns.PlayerRegistry.IsPlayerKey(key) then
-        return key
-    end
-    return nil
-end
-
--- 把输入框里的名字解析成一个可入名单的玩家键。
--- 返回 pid、显示名、错误码（nil 表示成功）：
---   unknown   —— 没见过这个名字，无法定位到具体角色
---   ambiguous —— 同名但分属不同服务器，需要用户补服务器名
-local function resolvePlayerInput(value, text)
-    if not ns.PlayerRegistry then
-        return nil, nil, "unknown"
-    end
-    local resolved = ns.PlayerRegistry.Resolve(value, text)
-    if resolved.status ~= "ok" then
-        return nil, nil, resolved.status
-    end
-    local record = resolved.record
-    local displayName = (record and record.fullName) or text
-    return resolved.pid, displayName, nil
-end
+-- 名单的解析、增删、条目构造全部收在 Core/ListEditor：
+-- 这个文件只负责画列表、收输入、把动作转交给 ListEditor，再刷新显示。
 
 -- ---------- 垂直布局的代理设置 ----------
 
@@ -735,9 +704,8 @@ local function rebuildKeywords(current)
                 return
             end
             local value = db()
-            value.keywords[text] = value.keywords[text] or { type = "包含", builtin = false }
-            -- 词表变了：让热路径重编关键词匹配器
-            ns.Storage.BumpKeywordsVersion(value)
+            -- 词表写入统一走 Storage.SetKeyword：版本号在那里递增，热路径缓存自动失效
+            ns.Storage.SetKeyword(value, text)
             list.editBox:SetText("")
             SettingsPanel.RebuildLists()
         end
@@ -774,13 +742,8 @@ local function rebuildKeywords(current)
                 rightText = rightText,
                 actions = {
                     remove = function()
-                        local value = db()
-                        if entry.builtin then
-                            value.removedBuiltin[name] = true
-                        end
-                        value.keywords[name] = nil
-                        -- 词表变了：让热路径重编关键词匹配器
-                        ns.Storage.BumpKeywordsVersion(value)
+                        -- 内置词记入 removedBuiltin 的处理也在 Storage.RemoveKeyword 里
+                        ns.Storage.RemoveKeyword(db(), name)
                         SettingsPanel.RebuildLists()
                     end,
                 },
@@ -799,8 +762,7 @@ local function rebuildScores(current)
         list.hint:SetText("")
         list.addButton:SetText(L.BUTTON_RESET_SCORES)
         list.addButton:SetScript("OnClick", function()
-            local value = db()
-            value.scores = {}
+            ns.ListEditor.ResetScores(db())
             SettingsPanel.RebuildLists()
         end)
         SettingsPanel.scoreList = list
@@ -824,18 +786,11 @@ local function rebuildScores(current)
             rightText = rightText,
             actions = {
                 remove = function()
-                    local value = db()
-                    value.scores[item.key] = nil
+                    ns.ListEditor.RemovePlayer(db(), "scores", item.key)
                     SettingsPanel.RebuildLists()
                 end,
                 blacklist = function()
-                    local value = db()
-                    value.blacklist[item.key] = {
-                        name = item.name,
-                        fullName = item.name,
-                        guid = guidOf(value, item.key),
-                        addedAt = ns.ChatHook.Now(),
-                    }
+                    ns.ListEditor.BlacklistScoreEntry(db(), item, ns.ChatHook.Now())
                     SettingsPanel.RebuildLists()
                 end,
             },
@@ -858,7 +813,7 @@ local function rebuildBlacklist(current)
                 return
             end
             local value = db()
-            local pid, displayName, err = resolvePlayerInput(value, text)
+            local pid, displayName, err = ns.ListEditor.ResolveInput(value, text)
             if not pid then
                 -- 名单只按精确身份命中：定位不到具体角色时宁可不加，
                 -- 也不要加一条「可能命中很多人」的条目。
@@ -869,12 +824,7 @@ local function rebuildBlacklist(current)
                 end
                 return
             end
-            value.blacklist[pid] = {
-                name = displayName,
-                fullName = displayName,
-                guid = guidOf(value, pid),
-                addedAt = ns.ChatHook.Now(),
-            }
+            ns.ListEditor.AddPlayer(value, "blacklist", pid, displayName, ns.ChatHook.Now())
             list.editBox:SetText("")
             list.hint:SetText(L.INPUT_PLACEHOLDER_PLAYER)
             SettingsPanel.RebuildLists()
@@ -895,8 +845,7 @@ local function rebuildBlacklist(current)
             rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
             actions = {
                 remove = function()
-                    local value = db()
-                    value.blacklist[entry.key] = nil
+                    ns.ListEditor.RemovePlayer(db(), "blacklist", entry.key)
                     SettingsPanel.RebuildLists()
                 end,
             },
@@ -921,7 +870,7 @@ local function rebuildWhitelist(current)
                 return
             end
             local value = db()
-            local pid, displayName, err = resolvePlayerInput(value, text)
+            local pid, displayName, err = ns.ListEditor.ResolveInput(value, text)
             if not pid then
                 if err == "ambiguous" then
                     list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
@@ -930,12 +879,7 @@ local function rebuildWhitelist(current)
                 end
                 return
             end
-            value.whitelist[pid] = {
-                name = displayName,
-                fullName = displayName,
-                guid = guidOf(value, pid),
-                addedAt = ns.ChatHook.Now(),
-            }
+            ns.ListEditor.AddPlayer(value, "whitelist", pid, displayName, ns.ChatHook.Now())
             list.editBox:SetText("")
             list.hint:SetText(L.INPUT_WHITELIST_HINT)
             SettingsPanel.RebuildLists()
@@ -955,8 +899,7 @@ local function rebuildWhitelist(current)
             rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
             actions = {
                 remove = function()
-                    local value = db()
-                    value.whitelist[entry.key] = nil
+                    ns.ListEditor.RemovePlayer(db(), "whitelist", entry.key)
                     SettingsPanel.RebuildLists()
                 end,
             },

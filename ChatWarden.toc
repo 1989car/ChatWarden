@@ -13,7 +13,10 @@ Core\Behavior.lua
 Core\Policy.lua
 Core\Blacklist.lua
 Core\PlayerRegistry.lua
+Core\ListEditor.lua
 API\Locale.lua
+API\ChatPayload.lua
+API\FilterLog.lua
 API\ChatHook.lua
 API\ScoreStore.lua
 API\FilteredTab.lua
