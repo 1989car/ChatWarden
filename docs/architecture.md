@@ -16,15 +16,18 @@ tests/              离线断言
 
 | 文件 | 职责 |
 | --- | --- |
-| `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 3`） |
+| `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 4`）；`ActiveDB()` = GetDB + EnsureDefaults 一步到位，API 层统一走它；词表写入统一走 `SetKeyword` / `RemoveKeyword`（内置词删除记入 removedBuiltin、版本号自动递增） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
 | `Core/ScoreEngine.lua` | 五类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Behavior.lua` | 会话级行为状态：同玩家最小间隔、节奏采样、整段重复文本精简（纯内存，不落存档） |
 | `Core/Policy.lua` | 频道分类与豁免判定 |
 | `Core/Blacklist.lua` | 玩家名单查询（按玩家唯一键精确命中：GUID 键或名字键；不含跨 realm 通配） |
 | `Core/PlayerRegistry.lua` | 玩家身份登记表：唯一键生成（GUID 优先，缺 GUID 时用 `name:` + 小写全名）、名字反查、历史别名、旧名单条目清理 |
+| `Core/ListEditor.lua` | 名单条目的增删构造：设置面板、右键菜单、评分一键拉黑三处写入方共用一套条目结构（`{name, fullName, guid, addedAt}`）与身份解析（GUID 优先 → 完整名反查 → 名字键兜底） |
 | `API/Locale.lua` | 全部界面文本（简体中文） |
-| `API/ChatHook.lua` | 过滤器注册/注销、载荷取值、去重、调用 Core 判定 |
+| `API/ChatPayload.lua` | 聊天载荷适配：机密值保护（`AccessibleGuid`）、发送者规范化（`NormalizeSender`）、好友 / 公会 / 队伍豁免查询、频道上下文判定——ChatHook 里所有触碰游戏 API 与载荷机密值的代码都在这里 |
+| `API/FilterLog.lua` | 过滤日志总线：判定回调注册（`OnDecision`）与一对多分发（`Notify`），单个监听者出错只打印不影响其余 |
+| `API/ChatHook.lua` | 过滤器注册/注销、去重环、判定管线（关键词 → 黑白名单 → 行为 → 评分）、改写与多聊天框重放；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
 | `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |
@@ -42,12 +45,12 @@ tests/              离线断言
    ├─ 存档字段缺失（settings / scores 非表）？ → 放行
    ├─ 总开关关闭？ ─────────────────────────→ 放行
    ├─ canaccessvalue 检查失败（聊天锁定）？ → 放行
-   ├─ 发送者规范化（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
+   ├─ ChatPayload.NormalizeSender（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
    ├─ 登记玩家（GUID / 完整名 / 短名写入 Core/PlayerRegistry 的登记表）
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行
    ├─ Policy.Classify → 频道类别
    │
-   ├─ ChatHook.ResolvePlayerVerdict
+   ├─ resolvePlayerVerdict
    │     ├─ 黑名单命中 → 拦截（不看频道开关与豁免）
    │     └─ 白名单命中 → 放行（只认同一个玩家，不跨 realm、不跨改名）
    ├─ Policy.ShouldInspect → 不管辖则放行
@@ -57,7 +60,7 @@ tests/              离线断言
    ├─ 同玩家最小间隔：距上次放行不足 N 秒 → 拦截，原因「间隔过短」
    └─ ScoreEngine.Evaluate → 分值 ≥ 阈值：拦截
          │
-         ├─ ChatHook.NotifyDecisions(decision)
+         ├─ FilterLog.Notify(decision)
          │     ├─ ScoreStore：记录显示名与最后一条消息
          │     └─ FilteredTab：写入聊天 tab 与存档 filteredLog
          │
@@ -85,7 +88,7 @@ tests/              离线断言
 1. `Storage.GetDB()` + `EnsureDefaults()`——读盘并补齐缺失字段。
 2. `PlayerRegistry.NormalizeIdentity(db)`——清理旧版按名字存的名单条目（键形态已过时，留着永远匹配不上），有条目被清理时在聊天框提示一次。
 3. `ScoreStore.Start()`——启动 60 秒定时清理，并注册登出写盘。
-4. `ChatHook.OnDecision(...)`——把拦截记录接到过滤 tab。
+4. `FilterLog.OnDecision(...)`——把拦截记录接到过滤 tab。
 5. `SettingsPanel.Register()`、`ContextMenu.Register()`——注册界面。
 6. 设置项 `enabled` 为真时 `ChatHook.Enable()`。
 
@@ -96,9 +99,9 @@ tests/              离线断言
 | 目标 | 改动点 |
 | --- | --- |
 | 新增评分信号 | `Core/ScoreEngine.lua` 的 `Evaluate` 里 `addSignal`，同时把信号名加进 `SIGNAL_KINDS` 与 `API/Locale.lua` 的 `SIGNAL_NAMES`，并补 `tests/test_scoreengine.lua` 断言 |
-| 新增关键词匹配类型 | `Core/KeywordFilter.lua` 的匹配判定（`isWholeWord`）、`Core/Storage.lua` 的词条默认 `type`、`API/ChatHook.lua` 的 `EvaluateKeywords`、`API/SettingsPanel.lua` 的词条渲染（右侧显示「匹配模式 · 拦截」）、`API/Locale.lua` 的 `ACTION_BLOCK`，并补 `tests/test_keywordfilter.lua` 断言 |
+| 新增关键词匹配类型 | `Core/KeywordFilter.lua` 的匹配判定（`isWholeWord`）、`Core/Storage.lua` 的词条默认 `type`、`API/ChatHook.lua` 的 `evaluateKeywords`、`API/SettingsPanel.lua` 的词条渲染（右侧显示「匹配模式 · 拦截」）、`API/Locale.lua` 的 `ACTION_BLOCK`，并补 `tests/test_keywordfilter.lua` 断言 |
 | 新增频道类别 | `Core/Policy.lua` 的 `CHANNEL_KINDS` 与 `Classify`，`API/ChatHook.lua` 的 `FILTER_EVENTS`，`Core/Storage.lua` 的 `DEFAULT_CHANNEL_FLAGS`，`API/SettingsPanel.lua` 的频道开关 |
 | 新增设置项 | `Core/Storage.lua` 的 `DEFAULT_SETTINGS` + `API/SettingsPanel.lua` 的 `registerToggle`/`registerSlider` |
 | 新增行为规则 | `Core/Behavior.lua` 新增纯函数 + `API/ChatHook.lua` 的判定链接入 + `API/Locale.lua` 的文案 + `tests/test_behavior.lua` 断言 |
-| 新增玩家身份来源 | `Core/PlayerRegistry.lua` 的键生成与登记 + `API/ChatHook.lua` 取 GUID 的地方 + `API/Locale.lua` 的文案 + `tests/test_playerregistry.lua` 断言 |
+| 新增玩家身份来源 | `Core/PlayerRegistry.lua` 的键生成与登记 + `API/ChatPayload.lua` 取 GUID / 规范化发送者的地方 + `API/Locale.lua` 的文案 + `tests/test_playerregistry.lua` 断言 |
 | 新增界面文本 | 只加到 `API/Locale.lua`，不在其它文件里硬编码中文 |

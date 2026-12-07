@@ -16,9 +16,7 @@ local timer = nil
 local hooked = false
 
 local function db()
-    local value = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(value)
-    return value
+    return ns.Storage.ActiveDB()
 end
 
 -- 立即写盘。SavedVariables 由客户端在登出时自动落盘，
@@ -98,7 +96,7 @@ local function hookDecision()
         return
     end
     hooked = true
-    ns.ChatHook.OnDecision(function(decision)
+    ns.FilterLog.OnDecision(function(decision)
         if not decision or not decision.senderKey then
             return
         end

@@ -121,7 +121,7 @@ local function onAddonLoaded()
     end
 
     -- 被拦截的消息写入过滤信息 tab
-    ns.ChatHook.OnDecision(function(decision)
+    ns.FilterLog.OnDecision(function(decision)
         ns.FilteredTab.Write(decision)
     end)
 

@@ -21,7 +21,7 @@ lua5.1 tests/run.lua
 
 期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
 
-测试只覆盖能脱游戏运行的部分：`Core/` 六个模块，加上 `API/ChatHook.lua` 的 `DedupeKey`、`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision`、`UpgradeNameEntries`、`MigrateLegacyScores`，以及 `API/ScoreStore.lua` 的 `GetVisibleList`。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
+测试只覆盖能脱游戏运行的部分：`Core/` 七个模块（名单条目增删在 `tests/test_listeditor.lua`），加上 `API/ChatHook.lua`（`DedupeKey` 等真机接口直接测；`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision` 等纯逻辑收敛在 `ChatHook._test` 测试面上，还有一段 stub 游戏全局驱动 `Enable()` 注册回调的全路径集成）、`API/ChatPayload.lua`（`tests/test_chatpayload.lua`，离线走无 Ambiguate / 无 C_ChatInfo 的保守缺省路径）、`API/FilterLog.lua`（`tests/test_filterlog.lua`，回调分发与容错），以及 `API/ScoreStore.lua` 的 `GetVisibleList`。名单条目升级与旧评分迁移分别在 `tests/test_playerregistry.lua`（`UpgradeNameEntries`）与 `tests/test_storage.lua`（`MergeLegacyScores`）里测。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
 
 ## 静态检查
 
@@ -112,7 +112,7 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 
 ### 队伍与团队豁免用 GUID 判定
 
-`UnitInParty` / `UnitInRaid` 接受的是 unitToken（`"party1"`、`"raid3"`），传玩家名恒为 false。因此 `API/ChatHook.lua` 用载荷第 12 位 `guid` 逐个比对 `UnitGUID("raid"..i)` / `UnitGUID("party"..i)` 判定队伍与团队成员。
+`UnitInParty` / `UnitInRaid` 接受的是 unitToken（`"party1"`、`"raid3"`），传玩家名恒为 false。因此 `API/ChatPayload.lua` 用载荷第 12 位 `guid` 逐个比对 `UnitGUID("raid"..i)` / `UnitGUID("party"..i)` 判定队伍与团队成员。
 
 ### 玩家唯一键就是载荷第 12 位
 

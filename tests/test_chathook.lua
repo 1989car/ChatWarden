@@ -23,6 +23,9 @@ ns.Locale = {
 
 local ChatHook = H.loadModuleWithNS("API/ChatHook.lua", ns)
 
+-- 纯逻辑函数收敛在 _test 测试面上；真机导出面只留运行期接口
+local T = ChatHook._test
+
 local function testDedupeKeyPrefersLineID()
     H.assertEqual(ChatHook.DedupeKey("CHAT_MSG_CHANNEL", "张三", "你好", 12345, 1000),
         "CHAT_MSG_CHANNEL:12345:", "有 lineID 时用 lineID 作去重键，频道身份缺省为空")
@@ -65,16 +68,16 @@ end
 local function testEvaluateKeywordsReturnsFirstHit()
     local db = { keywords = keywords() }
 
-    local blocked = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "代练私聊")
+    local blocked = T.EvaluateKeywords(db, { keywordEnabled = true }, "代练私聊")
     H.assertEqual(blocked, "代练", "命中时应返回词名")
 
-    local blocked2 = ChatHook.EvaluateKeywords(db, { keywordEnabled = true }, "公会招募")
+    local blocked2 = T.EvaluateKeywords(db, { keywordEnabled = true }, "公会招募")
     H.assertEqual(blocked2, "招募", "词表里的每个词都会拦截")
 end
 
 local function testKeywordsDisabledBlocksNothing()
     local db = { keywords = keywords() }
-    local blocked = ChatHook.EvaluateKeywords(db, { keywordEnabled = false }, "代练招募")
+    local blocked = T.EvaluateKeywords(db, { keywordEnabled = false }, "代练招募")
     H.assertNil(blocked, "关闭关键词过滤后不应拦截")
 end
 
@@ -92,62 +95,26 @@ local function testResolvePlayerVerdictOrdersLists()
             [GUID_A] = { name = "张三", fullName = "张三-甲", guid = GUID_A },
         },
     }
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "张三-甲"), "block", "黑名单优先于白名单")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_B, "李四-甲"), "allow", "白名单命中应放行")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_C, "王五-甲"), "inspect", "都不命中应继续检查")
+    H.assertEqual(T.ResolvePlayerVerdict(db, GUID_A, "张三-甲"), "block", "黑名单优先于白名单")
+    H.assertEqual(T.ResolvePlayerVerdict(db, GUID_B, "李四-甲"), "allow", "白名单命中应放行")
+    H.assertEqual(T.ResolvePlayerVerdict(db, GUID_C, "王五-甲"), "inspect", "都不命中应继续检查")
 end
 
 local function testNameEntryDoesNotCrossRealm()
     -- 名单只认精确身份：只按名字登记的条目不跨 realm 通配。
     -- 「张三」与「张三-凤凰之神」是两个人，放行前者不该放行后者。
     local db = { blacklist = {}, whitelist = { ["name:张三"] = { name = "张三" } } }
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "name:张三-凤凰之神", "张三-凤凰之神"), "inspect",
+    H.assertEqual(T.ResolvePlayerVerdict(db, "name:张三-凤凰之神", "张三-凤凰之神"), "inspect",
         "只按名字登记的白名单不应放行别的 realm")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, "name:张三", "张三"), "allow",
+    H.assertEqual(T.ResolvePlayerVerdict(db, "name:张三", "张三"), "allow",
         "完全相同的名字键应放行")
 end
 
 local function testGuidEntryMatchesAfterRename()
     -- GUID 键认的是身份：玩家改名后仍然是名单里那个人。
     local db = { blacklist = { [GUID_A] = { name = "张三", fullName = "张三-甲", guid = GUID_A } } }
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "李四-甲"), "block",
+    H.assertEqual(T.ResolvePlayerVerdict(db, GUID_A, "李四-甲"), "block",
         "改名后仍应命中黑名单")
-end
-
-local function testUpgradeNameEntriesConvertsToGuid()
-    -- 右键添加时拿不到 GUID，只能按名字记；等这个玩家的 GUID 已知，
-    -- 条目要升级成 GUID 键——之后他改名也不会脱身。
-    local db = {
-        blacklist = { ["name:张三-甲"] = { name = "张三-甲", addedAt = 1 } },
-        whitelist = {},
-    }
-    local upgraded = ChatHook.UpgradeNameEntries(db, GUID_A, "张三-甲", GUID_A)
-    H.assertEqual(upgraded, 1, "应升级一条条目")
-    H.assertTrue(db.blacklist["name:张三-甲"] == nil, "旧的名字条目应被移除")
-    H.assertNotNil(db.blacklist[GUID_A], "应生成 GUID 条目")
-    H.assertEqual(db.blacklist[GUID_A].guid, GUID_A, "条目应记录 GUID")
-    H.assertEqual(ChatHook.ResolvePlayerVerdict(db, GUID_A, "张三-甲"), "block",
-        "升级后按身份命中")
-end
-
-local function testMigrateLegacyScoresMergesOldNameKey()
-    -- 旧版评分记录按「小写完整名」索引。换成 GUID 键后，
-    -- 同一个人的历史分值要并到 GUID 键上，不能从头计分。
-    local db = {
-        scores = {
-            ["张三-甲"] = { score = 8, updated = 1000, recentTexts = {}, recentTimes = {},
-                reasons = { link = true } },
-        },
-        players = {},
-        playerNames = {},
-    }
-    ns.PlayerRegistry.Touch(db, GUID_A, "张三-甲", "张三", 1000)
-    local merged = ChatHook.MigrateLegacyScores(db, GUID_A, "张三-甲", 1000, 30)
-    H.assertEqual(merged, 1, "应合并一条旧记录")
-    H.assertTrue(db.scores["张三-甲"] == nil, "旧键应被移除")
-    H.assertNotNil(db.scores[GUID_A], "历史分值应并到 GUID 键")
-    H.assertTrue(db.scores[GUID_A].score >= 8, "合并后的分值不应低于原分值")
-    H.assertTrue(db.scores[GUID_A].reasons.link, "触发原因应一并合并")
 end
 
 -- ---------- 判定构造 ----------
@@ -166,13 +133,13 @@ local function testBlockedMessageDoesNotScore()
     local db = { keywords = keywords(), scores = {} }
     local settings = decisionSettings()
 
-    local first = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练接单", 1000)
+    local first = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练接单", 1000)
     H.assertNotNil(first, "block 词应产生拦截决定")
     H.assertEqual(first.reasonKey, "keyword", "block 词应产生关键词拦截")
     H.assertEqual(db.scores["张三-甲"].score, 0, "关键词命中不应给发送者加分")
 
     -- 再发一条不同的消息：不触发重复内容信号，分值仍应保持 0
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练刷副本", 1005)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练刷副本", 1005)
     H.assertEqual(db.scores["张三-甲"].score, 0, "被关键词拦下的消息也不应累积关键词分")
 end
 
@@ -181,7 +148,7 @@ local function testKeywordDisabledProducesNoDecision()
     local settings = decisionSettings()
     settings.keywordEnabled = false
 
-    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练", 1000),
+    H.assertNil(T.BuildDecision(db, settings, "say", "张三-甲", "张三", "代练", 1000),
         "关闭关键词过滤后不应拦截")
     H.assertEqual(db.scores["张三-甲"].score, 0, "关闭关键词过滤后不应加分")
 end
@@ -191,7 +158,7 @@ local function testScoreThresholdProducesDecision()
     local settings = decisionSettings()
     settings.threshold = 2
 
-    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "详见 www.example.com", 1000)
+    local decision = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "详见 www.example.com", 1000)
     H.assertNotNil(decision, "含链接的消息达到阈值时应产生拦截")
     H.assertEqual(decision.reasonKey, "score", "行为信号导致的拦截原因应为分值")
 end
@@ -200,7 +167,7 @@ local function testScoreOnlyHitRecordsDisplayName()
     -- 只被行为信号记分的玩家不会产生关键词拦截决定，评分列表里若不写显示名，
     -- 就会显示小写完整名。
     local db = { keywords = keywords(), scores = {} }
-    ChatHook.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "详见 www.example.com", 1000)
+    T.BuildDecision(db, decisionSettings(), "say", "zhangsan-甲", "张三", "详见 www.example.com", 1000)
     H.assertEqual(db.scores["zhangsan-甲"].displayName, "张三", "只被行为信号记分的玩家也应记录显示名")
 end
 
@@ -213,9 +180,9 @@ end
 local function testDuplicateWithinWindowIsBlocked()
     local db = duplicateDb()
     local settings = decisionSettings()
-    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000),
+    H.assertNil(T.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000),
         "第一条不应被拦")
-    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1003)
+    local second = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1003)
     H.assertNotNil(second, "10 秒内的相同消息应被拦")
     H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
     H.assertEqual(second.reason, "重复消息", "拦截原因文案应来自 Locale")
@@ -224,8 +191,8 @@ end
 local function testDuplicateOutsideWindowPasses()
     local db = duplicateDb()
     local settings = decisionSettings()
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000)
-    local later = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1011)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000)
+    local later = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1011)
     H.assertNil(later, "超过 10 秒的相同消息不应被拦")
 end
 
@@ -233,8 +200,8 @@ local function testSpacedTextIsDuplicate()
     -- 归一化删除所有空白后，「求 带 本」与「求带本」是同一条消息
     local db = duplicateDb()
     local settings = decisionSettings()
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求带本", 1000)
-    local spaced = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1003)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "求带本", 1000)
+    local spaced = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "求 带 本", 1003)
     H.assertNotNil(spaced, "仅差空白的消息应被判为重复")
     H.assertEqual(spaced.reasonKey, "duplicate", "原因应为重复消息")
 end
@@ -244,8 +211,8 @@ local function testDuplicateWorksWhenScoringDisabled()
     local settings = decisionSettings()
     settings.scoreEnabled = false
     settings.keywordEnabled = false
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    local second = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
     H.assertNotNil(second, "关闭评分与关键词后短窗口仍应生效")
     H.assertEqual(second.reasonKey, "duplicate", "原因应为重复消息")
 end
@@ -269,7 +236,7 @@ end
 local function testFutureTimestampIsNotDuplicate()
     -- 时间戳在「未来」（系统时钟回拨）时必须视为陈旧，而不是当场判重复
     local db = { recentMessages = { ["张三-甲"] = { ["明天"] = 2000 } } }
-    H.assertFalse(ChatHook.TrackDuplicate(db, "张三-甲", "明天", 1000),
+    H.assertFalse(T.TrackDuplicate(db, "张三-甲", "明天", 1000),
         "未来时间戳不应被判为重复")
 end
 
@@ -282,8 +249,8 @@ local function testDuplicateStillAccumulatesScore()
     -- 规格 §3.3：被短窗口拦下的消息仍进评分，用户调低阈值后历史仍有效
     local db = duplicateDb()
     local settings = decisionSettings()
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1003)
     H.assertTrue(db.scores["张三-甲"].score > 0, "重复消息也应累积评分")
 end
 
@@ -291,9 +258,9 @@ local function testDuplicateRefreshesTimestamp()
     -- 0 秒、7 秒、14 秒：第 3 条距第 1 条已超窗口，但只要命中时刷新时间戳就仍应被拦
     local db = duplicateDb()
     local settings = decisionSettings()
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
-    ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1007)
-    local third = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1014)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1000)
+    T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1007)
+    local third = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "收金", 1014)
     H.assertNotNil(third, "命中后刷新时间戳，持续刷屏者每次都应被拦")
     H.assertEqual(third.reasonKey, "duplicate", "第 3 条原因也应为重复消息")
 end
@@ -308,8 +275,6 @@ testKeywordsDisabledBlocksNothing()
 testResolvePlayerVerdictOrdersLists()
 testNameEntryDoesNotCrossRealm()
 testGuidEntryMatchesAfterRename()
-testUpgradeNameEntriesConvertsToGuid()
-testMigrateLegacyScoresMergesOldNameKey()
 testBlockedMessageDoesNotScore()
 testKeywordDisabledProducesNoDecision()
 testScoreThresholdProducesDecision()
@@ -338,7 +303,7 @@ local function testIntervalBlocksSecondMessage()
     local db = duplicateDb()
     local settings = intervalSettings()
     ns.Behavior.MarkAccepted(1000, "张三-甲")
-    local second = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1002,
+    local second = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1002,
         { now = 1002 })
     H.assertNotNil(second, "2 秒内的第二条应被拦")
     if second then
@@ -352,7 +317,7 @@ local function testIntervalPassesAfterThreshold()
     local db = duplicateDb()
     local settings = intervalSettings()
     ns.Behavior.MarkAccepted(1000, "张三-甲")
-    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1003,
+    H.assertNil(T.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1003,
         { now = 1003 }), "满 3 秒后不应再被拦")
 end
 
@@ -362,7 +327,7 @@ local function testIntervalDisabledByZero()
     local settings = intervalSettings()
     settings.minIntervalSamePlayer = 0
     ns.Behavior.MarkAccepted(1000, "张三-甲")
-    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001,
+    H.assertNil(T.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001,
         { now = 1001 }), "阈值为 0 时不应拦截")
 end
 
@@ -371,7 +336,7 @@ local function testIntervalOffWhenBehaviorIsAbsent()
     local db = duplicateDb()
     local settings = intervalSettings()
     ns.Behavior.MarkAccepted(1000, "张三-甲")
-    H.assertNil(ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001),
+    H.assertNil(T.BuildDecision(db, settings, "say", "张三-甲", "张三", "换个说法", 1001),
         "不传 behavior 时行为规则整体不启用")
 end
 
@@ -387,7 +352,7 @@ local function testPeriodicSignalReachesScore()
     local db = duplicateDb()
     local settings = decisionSettings()
     settings.threshold = 2
-    local decision = ChatHook.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000,
+    local decision = T.BuildDecision(db, settings, "say", "张三-甲", "张三", "今天天气不错", 1000,
         { now = 1000, periodic = true })
     H.assertNotNil(decision, "周期信号达到阈值时应产生拦截")
     if decision then
@@ -406,12 +371,12 @@ local function condenseArgs(text)
 end
 
 local function testCondenseDisabledReturnsNil()
-    H.assertNil(ChatHook.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), false),
+    H.assertNil(T.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), false),
         "开关关闭时不应改写")
 end
 
 local function testCondenseRewritesRepeatingText()
-    local out = ChatHook.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), true)
+    local out = T.BuildTransformedArgs("say", condenseArgs(string.rep("刷屏", 15)), true)
     H.assertNotNil(out, "整段重复的文本应被改写")
     if out then
         H.assertEqual(out[1], "[精简] 刷屏 ×15", "改写后的文本应带前缀与次数")
@@ -420,7 +385,7 @@ end
 
 local function testCondenseKeepsArgumentPositions()
     local args = condenseArgs(string.rep("刷屏", 15))
-    local out = ChatHook.BuildTransformedArgs("say", args, true)
+    local out = T.BuildTransformedArgs("say", args, true)
     if out then
         H.assertEqual(select("#", unpack(out, 1, 14)), 14, "回传参数必须恰好 14 个")
         H.assertEqual(out[2], "发送者", "arg2 原样回传")
@@ -433,17 +398,17 @@ local function testCondenseKeepsArgumentPositions()
 end
 
 local function testCondenseSkipsWhisper()
-    H.assertNil(ChatHook.BuildTransformedArgs("whisper", condenseArgs(string.rep("刷屏", 15)), true),
+    H.assertNil(T.BuildTransformedArgs("whisper", condenseArgs(string.rep("刷屏", 15)), true),
         "密语不应被改写")
 end
 
 local function testCondenseSkipsPrivate()
-    H.assertNil(ChatHook.BuildTransformedArgs("private", condenseArgs(string.rep("刷屏", 15)), true),
+    H.assertNil(T.BuildTransformedArgs("private", condenseArgs(string.rep("刷屏", 15)), true),
         "私密频道不应被改写")
 end
 
 local function testCondenseKeepsNonRepeatingText()
-    H.assertNil(ChatHook.BuildTransformedArgs("say",
+    H.assertNil(T.BuildTransformedArgs("say",
         condenseArgs("abcdefghijklmnopqrstuvwxyz0123456789"), true),
         "非整段重复的文本不应被改写")
 end
@@ -452,7 +417,7 @@ local function testCondenseSkipsWhenNotShorter()
     -- 30 个字符：重复单元 11 字符 ×2 + 尾部 8 字符。
     -- 压缩成「[精简] xxxxxxxxxxxxx ×2 + 尾部」后反而比原文长，应当放弃改写。
     local text = string.rep("x", 22) .. "12345678"
-    H.assertNil(ChatHook.BuildTransformedArgs("say", condenseArgs(text), true),
+    H.assertNil(T.BuildTransformedArgs("say", condenseArgs(text), true),
         "改写后不比原文短时应放弃改写")
 end
 
@@ -473,10 +438,13 @@ testCondenseSkipsWhenNotShorter()
 --   3. 整条载荷都不可读时原样放行并计数；
 --   4. SecretStats 计数与查询。
 do
-    -- 保存并替换游戏全局；结束时逐项还原，避免影响后续测试文件
+    -- 保存并替换游戏全局；结束时逐项还原，避免影响后续测试文件。
+    -- 注意 saved[name] = nil 不会存进表（pairs 遍历不到），所以要单独记下名字列表。
     local saved = {}
+    local stubbedNames = {}
     local function stubGlobal(name, value)
         saved[name] = _G[name]
+        stubbedNames[#stubbedNames + 1] = name
         _G[name] = value
     end
 
@@ -499,9 +467,12 @@ do
     })
 
     -- onChatEvent 会用到 ns.Storage / ns.Locale.SENDER_RESTRICTED，这里补齐
+    -- 载荷适配与判定总线已拆成独立模块，同样注入 stub 环境
     if not ns.Storage then
         ns.Storage = H.loadModule("Core/Storage.lua")
     end
+    ns.ChatPayload = H.loadModuleWithNS("API/ChatPayload.lua", ns)
+    ns.FilterLog = H.loadModuleWithNS("API/FilterLog.lua", ns)
     ns.Locale.SENDER_RESTRICTED = "（身份受限）"
 
     local function callFilter(text, playerName, lineID, event)
@@ -584,8 +555,8 @@ do
     H.assertEqual(rSecond[2], "[精简] 广告 ×20", "受限身份第二帧必须重放改写结果")
 
     -- 还原全局
-    for name, value in pairs(saved) do
-        _G[name] = value
+    for _, name in ipairs(stubbedNames) do
+        _G[name] = saved[name]
     end
     _G.ChatWardenDB = nil
 end

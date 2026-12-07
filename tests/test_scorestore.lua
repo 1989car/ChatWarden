@@ -24,10 +24,10 @@ local function makeStore(scores, halfLifeMinutes, chatHook)
         ScoreEngine = ScoreEngine,
         PlayerRegistry = PlayerRegistry,
         Storage = {
-            GetDB = function() return db end,
-            EnsureDefaults = function() end,
+            ActiveDB = function() return db end,
         },
         ChatHook = chatHook or { Now = function() return NOW end },
+        FilterLog = H.loadModuleWithNS("API/FilterLog.lua", { Locale = { PLUGIN_ERROR = "错误：%s" } }),
     }
     H.loadModuleWithNS("API/ScoreStore.lua", ns)
     -- API 层文件把模块挂在插件私有表上（ns.ScoreStore），不像 Core 层那样返回值
