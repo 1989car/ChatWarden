@@ -193,6 +193,25 @@ function KeywordFilter.New(keywords)
     return self
 end
 
+-- 按存档缓存匹配器：编译一次匹配器（排序 + 逐词预处理）要几十微秒，
+-- 每条消息重编一次是纯浪费。失效判断收在这里（词表引用 + 版本号），
+-- 调用方改完词表只需让 Storage 的写入函数递增版本号，无需自己管缓存。
+local cachedFilter = nil
+local cachedVersion = nil
+local cachedKeywordsRef = nil
+
+function KeywordFilter.For(db)
+    db = db or {}
+    local version = db.keywordsVersion
+    local ref = db.keywords
+    if cachedFilter == nil or cachedVersion ~= version or cachedKeywordsRef ~= ref then
+        cachedFilter = KeywordFilter.New(ref or {})
+        cachedVersion = version
+        cachedKeywordsRef = ref
+    end
+    return cachedFilter
+end
+
 local _, addonNS = ...
 if addonNS then
     addonNS.KeywordFilter = M

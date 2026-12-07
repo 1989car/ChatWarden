@@ -57,9 +57,7 @@ function FilteredTab.GetReasonRGB(reasonKey)
 end
 
 local function db()
-    local value = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(value)
-    return value
+    return ns.Storage.ActiveDB()
 end
 
 -- 时间用客户端全局 date 取本地钟点。GetTime 是「登录后经过的秒数」，

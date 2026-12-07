@@ -11,6 +11,10 @@ local M = {}
 
 local Storage = M
 
+-- 插件私有表：MergeLegacyScores 在调用时经它引用 ScoreEngine / PlayerRegistry。
+-- 离线测试用 loadModuleWithNS 注入同一张表。
+local _, addonNS = ...
+
 Storage.CURRENT_VERSION = 4
 
 -- 内置词只收「几乎只出现在广告里」的词：命中即拦截。
@@ -215,6 +219,40 @@ function Storage.BumpKeywordsVersion(db)
     db.keywordsVersion = (db.keywordsVersion or 0) + 1
 end
 
+-- 新增（或保留已有）关键词。词条默认「包含」匹配；已存在的词条原样保留——
+-- 用户设置过的匹配模式不能被添加操作覆盖。版本号在这里递增：
+-- 调用方改词表只需走这两个写入函数，热路径缓存自然失效，不可能忘。
+function Storage.SetKeyword(db, name)
+    if type(db) ~= "table" or type(name) ~= "string" or name == "" then
+        return
+    end
+    if type(db.keywords) ~= "table" then
+        db.keywords = {}
+    end
+    db.keywords[name] = db.keywords[name] or { type = "包含", builtin = false }
+    Storage.BumpKeywordsVersion(db)
+end
+
+-- 删除关键词。内置词被删除时记入 removedBuiltin（否则下次 EnsureDefaults 会补回来）；
+-- 非内置词直接移除。版本号递增，热路径缓存随之失效。
+function Storage.RemoveKeyword(db, name)
+    if type(db) ~= "table" or type(db.keywords) ~= "table" then
+        return
+    end
+    local entry = db.keywords[name]
+    if type(entry) ~= "table" then
+        return
+    end
+    if entry.builtin then
+        if type(db.removedBuiltin) ~= "table" then
+            db.removedBuiltin = {}
+        end
+        db.removedBuiltin[name] = true
+    end
+    db.keywords[name] = nil
+    Storage.BumpKeywordsVersion(db)
+end
+
 -- 名单键归一：把带首尾空白的键去掉空白。
 -- 热路径直接查名单原始表，键必须和写入时一致。
 -- 正常写入方用的都是玩家唯一键（本来就干净），这里兜住手改过的存档。
@@ -346,7 +384,105 @@ function Storage.GetDB()
     return db
 end
 
-local _, addonNS = ...
+-- 取当前存档并保证默认字段齐全。API 层统一走这里，
+-- 不再各自维护「GetDB + EnsureDefaults」的本地守卫。
+function Storage.ActiveDB()
+    local db = Storage.GetDB()
+    Storage.EnsureDefaults(db)
+    return db
+end
+
+-- 合并两条评分记录：分值先各自衰减到当前时刻再相加，
+-- 文本计数取并集（同一文本保留较大的计数与较新的时间戳），信号原因取并集。
+local function mergeScoreEntries(engine, target, source, now)
+    local ScoreEngine = addonNS.ScoreEngine
+    local targetScore = ScoreEngine.DecayedScore(engine, target, now)
+    local sourceScore = ScoreEngine.DecayedScore(engine, source, now)
+    target.score = targetScore + sourceScore
+    target.updated = now
+
+    if type(target.recentTexts) ~= "table" then
+        target.recentTexts = {}
+    end
+    for key, info in pairs(source.recentTexts or {}) do
+        local existing = target.recentTexts[key]
+        if type(info) == "table" then
+            if type(existing) == "table" then
+                existing.count = math.max(existing.count or 0, info.count or 0)
+                existing.last = math.max(existing.last or 0, info.last or 0)
+            else
+                target.recentTexts[key] = { count = info.count or 0, last = info.last or 0 }
+            end
+        elseif existing == nil then
+            -- 旧版存档里 recentTexts 可能是扁平的 { [文本] = 次数 }，原样搬过去，
+            -- 下次 Evaluate 会把它归一化。
+            target.recentTexts[key] = info
+        end
+    end
+
+    if type(target.recentTimes) ~= "table" then
+        target.recentTimes = {}
+    end
+    for _, stamp in ipairs(source.recentTimes or {}) do
+        target.recentTimes[#target.recentTimes + 1] = stamp
+    end
+
+    if type(target.reasons) ~= "table" then
+        target.reasons = {}
+    end
+    for kind, hit in pairs(source.reasons or {}) do
+        target.reasons[kind] = hit
+    end
+    return target
+end
+
+-- 旧版评分记录按「小写完整名」索引。换成 GUID 键之后，同一个人的历史分值会留在旧键上
+-- （改名更是直接断掉关联）。这里把该玩家用过的名字键合并到 GUID 键上。
+-- 返回合并掉的记录数。调用时经 addonNS 引用 ScoreEngine / PlayerRegistry；
+-- 任一缺失时返回 0（与迁移前的守卫语义一致）。
+function Storage.MergeLegacyScores(db, pid, fullName, now, halfLifeMinutes)
+    if type(db) ~= "table" or type(db.scores) ~= "table" then
+        return 0
+    end
+    if not addonNS or not addonNS.PlayerRegistry or not addonNS.ScoreEngine then
+        return 0
+    end
+    local legacyKeys = addonNS.PlayerRegistry.LegacyScoreKeys(db, pid, fullName)
+    if #legacyKeys == 0 then
+        return 0
+    end
+    -- 先确认真的有待合并的旧记录，再建评分引擎：这条路径每条消息都会走到。
+    local pending = {}
+    for _, legacyKey in ipairs(legacyKeys) do
+        if legacyKey ~= pid and type(db.scores[legacyKey]) == "table" then
+            pending[#pending + 1] = legacyKey
+        end
+    end
+    if #pending == 0 then
+        return 0
+    end
+    local engine = addonNS.ScoreEngine.New()
+    addonNS.ScoreEngine.SetConfig(engine, {
+        threshold = 0,
+        halfLifeMinutes = halfLifeMinutes or 30,
+    })
+    local merged = 0
+    for _, legacyKey in ipairs(pending) do
+        local legacy = db.scores[legacyKey]
+        if type(legacy) == "table" then
+            local target = db.scores[pid]
+            if type(target) ~= "table" then
+                target = { score = 0, updated = now, recentTexts = {}, recentTimes = {}, reasons = {} }
+            end
+            mergeScoreEntries(engine, target, legacy, now)
+            db.scores[pid] = target
+            db.scores[legacyKey] = nil
+            merged = merged + 1
+        end
+    end
+    return merged
+end
+
 if addonNS then
     addonNS.Storage = M
 end

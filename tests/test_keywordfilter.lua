@@ -126,3 +126,27 @@ testWholeWordRejectsRealFalsePositive()
 testMatchAllReturnsEachKeywordOnce()
 testEmptyFilterNeverMatches()
 testBuiltInTypeDefault()
+
+-- ---------- For(db)：缓存失效收在模块内 ----------
+
+local function testForReturnsCachedMatcherUntilTableOrVersionChanges()
+    local db = { keywords = { ["代练"] = { type = "包含" } }, keywordsVersion = 1 }
+    local first = KeywordFilter.For(db)
+    H.assertNotNil(first:Match("代练接单"), "首次应命中")
+    H.assertEqual(KeywordFilter.For(db), first, "词表与版本未变时应返回缓存实例")
+
+    -- 编辑词表 + 递增版本号（Storage.SetKeyword 的职责）后，热路径立即可见
+    db.keywords["工作室"] = { type = "包含" }
+    db.keywordsVersion = 2
+    local second = KeywordFilter.For(db)
+    H.assertTrue(second ~= first, "版本号变化应重编匹配器")
+    H.assertNotNil(second:Match("找个工作室"), "编辑后新词应立即生效")
+
+    -- 换一张词表（引用变化）即使版本号相同也要重编
+    local db2 = { keywords = { ["外挂"] = { type = "包含" } }, keywordsVersion = 2 }
+    local third = KeywordFilter.For(db2)
+    H.assertTrue(third ~= second, "词表引用变化应重编匹配器")
+    H.assertNotNil(third:Match("卖外挂"), "新词表应生效")
+end
+
+testForReturnsCachedMatcherUntilTableOrVersionChanges()

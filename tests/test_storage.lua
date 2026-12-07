@@ -203,6 +203,20 @@ local function testGetDBCreatesMissingGlobal()
     _G.ChatWardenDB = nil
 end
 
+local function testActiveDBReturnsFilledDB()
+    _G.ChatWardenDB = nil
+    local db = Storage.ActiveDB()
+    H.assertEqual(_G.ChatWardenDB, db, "ActiveDB 应取当前全局存档")
+    H.assertNotNil(db.settings, "ActiveDB 返回的存档应已补齐默认值")
+    H.assertEqual(db.settings.threshold, 20, "补齐结果与 EnsureDefaults 一致")
+    H.assertNotNil(db.keywords["代练"], "默认词表应已写入")
+    -- 幂等：二次调用返回同一张表且不改变已补齐字段。
+    local again = Storage.ActiveDB()
+    H.assertEqual(again, db, "重复调用应返回同一张存档表")
+    H.assertEqual(again.settings.threshold, 20, "重复调用不应改写已有配置")
+    _G.ChatWardenDB = nil
+end
+
 local function testEnsureDefaultsHandlesNonTable()
     local db = Storage.EnsureDefaults(nil)
     H.assertNotNil(db, "EnsureDefaults 传入非表时应返回一张表")
@@ -286,6 +300,7 @@ testRemovedBuiltinStaysRemoved()
 testUserValuesAreNotOverwritten()
 testCopyDefaultsReturnsFreshTable()
 testGetDBCreatesMissingGlobal()
+testActiveDBReturnsFilledDB()
 testEnsureDefaultsHandlesNonTable()
 testEnsureDefaultsKeepsExistingSave()
 
@@ -308,3 +323,79 @@ end
 
 testBehaviorSettingsHaveDefaults()
 testBehaviorSettingsAreIdempotent()
+
+-- ---------- MergeLegacyScores：旧名字键评分记录并入 GUID 键 ----------
+
+local ns = {
+    ScoreEngine = H.loadModule("Core/ScoreEngine.lua"),
+    PlayerRegistry = H.loadModule("Core/PlayerRegistry.lua"),
+}
+Storage = H.loadModuleWithNS("Core/Storage.lua", ns)
+
+local function testMergeLegacyScoresMergesOldNameKey()
+    -- 旧版评分记录按「小写完整名」索引。换成 GUID 键后，
+    -- 同一个人的历史分值要并到 GUID 键上，不能从头计分。
+    local db = {
+        scores = {
+            ["张三-甲"] = { score = 8, updated = 1000, recentTexts = {}, recentTimes = {},
+                reasons = { link = true } },
+        },
+        players = {},
+        playerNames = {},
+    }
+    ns.PlayerRegistry.Touch(db, "GUID_A", "张三-甲", "张三", 1000)
+    local merged = Storage.MergeLegacyScores(db, "GUID_A", "张三-甲", 1000, 30)
+    H.assertEqual(merged, 1, "应合并一条旧记录")
+    H.assertTrue(db.scores["张三-甲"] == nil, "旧键应被移除")
+    H.assertNotNil(db.scores["GUID_A"], "历史分值应并到 GUID 键")
+    H.assertTrue(db.scores["GUID_A"].score >= 8, "合并后的分值不应低于原分值")
+    H.assertTrue(db.scores["GUID_A"].reasons.link, "触发原因应一并合并")
+end
+
+local function testMergeLegacyScoresMissingDepsReturnsZero()
+    -- 依赖缺失（如未注入 ScoreEngine 的加载环境）时安静返回 0，与迁移前守卫一致。
+    local bareStorage = H.loadModuleWithNS("Core/Storage.lua", {})
+    H.assertEqual(bareStorage.MergeLegacyScores({ scores = {} }, "GUID_A", "张三-甲", 1000, 30),
+        0, "依赖缺失时应返回 0")
+end
+
+testMergeLegacyScoresMergesOldNameKey()
+testMergeLegacyScoresMissingDepsReturnsZero()
+
+-- ---------- SetKeyword / RemoveKeyword：词表写入统一走这里 ----------
+
+local function testSetKeywordAddsAndBumpsVersion()
+    local db = { keywords = {} }
+    Storage.SetKeyword(db, "工作室")
+    H.assertNotNil(db.keywords["工作室"], "新词应写入词表")
+    H.assertEqual(db.keywords["工作室"].type, "包含", "默认匹配方式为包含")
+    H.assertEqual(db.keywords["工作室"].builtin, false, "用户词不应标记 builtin")
+    H.assertTrue((db.keywordsVersion or 0) > 0, "版本号应递增")
+
+    local version = db.keywordsVersion
+    Storage.SetKeyword(db, "工作室")
+    H.assertEqual(db.keywords["工作室"].type, "包含", "已存在的词不应被覆盖")
+    H.assertTrue(db.keywordsVersion > version, "重复添加也应递增版本号（幂等写）")
+end
+
+local function testRemoveKeywordHandlesBuiltinAndVersion()
+    local db = {
+        keywords = {
+            ["代练"] = { type = "包含", builtin = true },
+            ["自定义"] = { type = "整词", builtin = false },
+        },
+        removedBuiltin = {},
+    }
+    Storage.RemoveKeyword(db, "代练")
+    H.assertTrue(db.keywords["代练"] == nil, "内置词应被移除")
+    H.assertTrue(db.removedBuiltin["代练"], "内置词删除应记入 removedBuiltin")
+
+    local version = db.keywordsVersion
+    Storage.RemoveKeyword(db, "自定义")
+    H.assertTrue(db.keywords["自定义"] == nil, "用户词应被移除")
+    H.assertNil(db.removedBuiltin["自定义"], "用户词不应记入 removedBuiltin")
+    H.assertTrue(db.keywordsVersion > version, "删除应递增版本号")
+end
+
+testSetKeywordAddsAndBumpsVersion()
+testRemoveKeywordHandlesBuiltinAndVersion()
