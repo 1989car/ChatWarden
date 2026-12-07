@@ -147,7 +147,37 @@ local function testPruneKeepsTableBounded()
     H.assertTrue(count <= 500, "登记表应不超过 500 条，实际 " .. count)
 end
 
+local function testUpgradeNameEntriesConvertsToGuid()
+    -- 右键添加时拿不到 GUID，只能按名字记；等这个玩家的 GUID 已知，
+    -- 条目要升级成 GUID 键——之后他改名也不会脱身。
+    local db = {
+        blacklist = { ["name:张三-甲"] = { name = "张三-甲", addedAt = 1 } },
+        whitelist = {},
+    }
+    local upgraded = PlayerRegistry.UpgradeNameEntries(db, "GUID_A", "张三-甲", "GUID_A")
+    H.assertEqual(upgraded, 1, "应升级一条条目")
+    H.assertTrue(db.blacklist["name:张三-甲"] == nil, "旧的名字条目应被移除")
+    H.assertNotNil(db.blacklist["GUID_A"], "应生成 GUID 条目")
+    H.assertEqual(db.blacklist["GUID_A"].guid, "GUID_A", "条目应记录 GUID")
+end
+
+local function testUpgradeNameEntriesAddsOnlyWhenMissing()
+    -- 已有同 GUID 条目时只清理名字条目，不覆盖现有记录。
+    local db = {
+        blacklist = {
+            ["name:张三-甲"] = { name = "张三-甲", addedAt = 1 },
+            ["GUID_A"] = { name = "旧名", fullName = "旧名-甲", guid = "GUID_A", addedAt = 5 },
+        },
+        whitelist = {},
+    }
+    local upgraded = PlayerRegistry.UpgradeNameEntries(db, "GUID_A", "张三-甲", "GUID_A")
+    H.assertEqual(upgraded, 1, "仍应清理名字条目")
+    H.assertEqual(db.blacklist["GUID_A"].name, "旧名", "已有 GUID 条目不应被覆盖")
+end
+
 testPlayerIdPrefersGuid()
+testUpgradeNameEntriesConvertsToGuid()
+testUpgradeNameEntriesAddsOnlyWhenMissing()
 testIsPlayerKey()
 testTouchRecordsPlayer()
 testTouchKeepsAliasesAfterRename()

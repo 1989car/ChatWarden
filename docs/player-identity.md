@@ -79,7 +79,7 @@ ChatWardenDB.blacklist[pid] = { name, fullName, guid, addedAt }
 
 ### 名字条目会被升级
 
-右键添加时聊天里通常拿不到 GUID，只能按名字记。等这个玩家再次发言、拿到 GUID 后，`ChatHook.UpgradeNameEntries` 会把这条名字条目升级成 GUID 条目，之后他改名也不会脱身。
+右键添加时聊天里通常拿不到 GUID，只能按名字记。等这个玩家再次发言、拿到 GUID 后，`PlayerRegistry.UpgradeNameEntries` 会把这条名字条目升级成 GUID 条目，之后他改名也不会脱身。
 
 ## 显示规则
 

@@ -357,6 +357,38 @@ function PlayerRegistry.NormalizeIdentity(db)
     return dropped
 end
 
+-- 把「只按名字登记」的名单条目升级成 GUID 条目。
+-- 聊天里右键添加时拿不到 GUID，只能按名字记；等这个玩家再次发言拿到 GUID 后，
+-- 把条目换成 GUID 键——之后他改名也不会从名单里脱身。
+-- 返回升级的条目数。
+function PlayerRegistry.UpgradeNameEntries(db, pid, fullName, guid)
+    if type(db) ~= "table" or type(guid) ~= "string" or guid == "" then
+        return 0
+    end
+    local namePid = PlayerRegistry.NameId(fullName)
+    if not namePid then
+        return 0
+    end
+    local upgraded = 0
+    for _, field in ipairs({ "blacklist", "whitelist" }) do
+        local list = db[field]
+        if type(list) == "table" and type(list[namePid]) == "table" then
+            local entry = list[namePid]
+            if list[pid] == nil then
+                list[pid] = {
+                    name = entry.fullName or entry.name or fullName,
+                    fullName = entry.fullName or fullName,
+                    guid = guid,
+                    addedAt = entry.addedAt,
+                }
+            end
+            list[namePid] = nil
+            upgraded = upgraded + 1
+        end
+    end
+    return upgraded
+end
+
 local _, addonNS = ...
 if addonNS then
     addonNS.PlayerRegistry = M
