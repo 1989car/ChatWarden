@@ -250,6 +250,25 @@ local function testFormatLineWrapsSenderInBrackets()
     H.assertEqual(line:find("[[张三]]", 1, true), nil, "发送者不应出现两层方括号")
 end
 
+-- ---------- 真实频道名（种类名的回退顺序） ----------
+
+local function testFormatLinePrefersRealChannelName()
+    local tab = makeTab()
+    local line = tab.FormatLine("12:34:56", "keyword", "关键词:代练", "[张三]", "zone", "求代练", "交易")
+
+    H.assertContains(line, "(交易)", "有真实频道名时应显示频道名")
+    H.assertEqual(line:find("其它区域频道", 1, true), nil, "有真实频道名时不应再显示种类名")
+end
+
+local function testFormatLineFallsBackToKindName()
+    local tab = makeTab()
+    local blank = tab.FormatLine("12:34:56", "keyword", "关键词:代练", "[张三]", "zone", "求代练", "")
+    H.assertContains(blank, "(其它区域频道)", "空频道名应退回种类名")
+    -- 说/喊/密语没有频道名：不传时保持种类名
+    local say = tab.FormatLine("12:34:56", "keyword", "关键词:代练", "[张三]", "say", "求代练", nil)
+    H.assertContains(say, "(说)", "说不传频道名时应显示种类名")
+end
+
 local function testFormattedLineHasSingleBracketAroundSender()
     -- 完整链路：BuildSenderText 生成的链接显示文本自带一层括号，
     -- FormatLine 不再叠加，渲染结果恰好是「[名字]」
@@ -341,6 +360,40 @@ local function testWriteStoresSenderTextAndGuid()
     H.assertContains(frame.lines[1], "[张三]", "窗口里写出的行应带方括号发送者")
 end
 
+local function testWriteStoresChannelNameAndShowsIt()
+    local tab = makeTab()
+    local frame = fakeChatFrame()
+    withGlobals({
+        date = function()
+            return "12:34:56"
+        end,
+        FCF_OpenTemporaryWindow = function()
+            return frame
+        end,
+        FCF_SetWindowName = function() end,
+        GetPlayerLink = function(name, display)
+            return "|Hfake:" .. name .. "|h" .. display .. "|h"
+        end,
+    }, function()
+        tab.Write({
+            blocked = true,
+            reasonKey = "keyword",
+            reason = "关键词:代练",
+            sender = "张三",
+            senderKey = "Player-1-2",
+            kind = "zone",
+            channelName = "交易",
+            text = "求代练",
+        })
+    end)
+    _G.ChatWardenFilteredFrame = nil
+
+    local record = db.filteredLog[1]
+    H.assertEqual(record.channel, "zone", "存档仍存频道种类（回退显示用）")
+    H.assertEqual(record.channelName, "交易", "存档应存真实频道名（回填还原频道位用）")
+    H.assertContains(frame.lines[1], "(交易)", "窗口行应显示真实频道名而不是种类名")
+end
+
 local function testBackfillUsesStoredSenderText()
     local tab = makeTab({
         {
@@ -371,6 +424,69 @@ local function testBackfillUsesStoredSenderText()
 
     H.assertEqual(#frame.lines, 1, "重建窗口应回填一条记录")
     H.assertContains(frame.lines[1], "[已存文本]", "回填应沿用存档里的发送者文本")
+end
+
+local function testBackfillPrefersStoredChannelName()
+    local tab = makeTab({
+        {
+            time = 1,
+            timeText = "12:34:56",
+            reasonKey = "keyword",
+            reason = "关键词:代练",
+            channel = "zone",
+            channelName = "交易",
+            sender = "张三",
+            senderText = "[张三]",
+            guid = "Player-1-2",
+            text = "求代练",
+        },
+    })
+    local frame = fakeChatFrame()
+    withGlobals({
+        date = function()
+            return "12:34:56"
+        end,
+        FCF_OpenTemporaryWindow = function()
+            return frame
+        end,
+        FCF_SetWindowName = function() end,
+    }, function()
+        tab.Ensure()
+    end)
+    _G.ChatWardenFilteredFrame = nil
+
+    H.assertContains(frame.lines[1], "(交易)", "回填应沿用存档里的真实频道名")
+end
+
+local function testBackfillOldEntriesFallBackToKindName()
+    -- 旧存档记录没有 channelName 字段：回填退回种类名，频道位不能变成空白
+    local tab = makeTab({
+        {
+            time = 1,
+            timeText = "12:34:56",
+            reasonKey = "keyword",
+            reason = "关键词:代练",
+            channel = "zone",
+            sender = "张三",
+            senderText = "[张三]",
+            text = "求代练",
+        },
+    })
+    local frame = fakeChatFrame()
+    withGlobals({
+        date = function()
+            return "12:34:56"
+        end,
+        FCF_OpenTemporaryWindow = function()
+            return frame
+        end,
+        FCF_SetWindowName = function() end,
+    }, function()
+        tab.Ensure()
+    end)
+    _G.ChatWardenFilteredFrame = nil
+
+    H.assertContains(frame.lines[1], "(其它区域频道)", "旧记录回填应退回种类名")
 end
 
 -- ---------- UTF-8 截断 ----------
@@ -426,12 +542,17 @@ testBuildPreviewTruncatesLongText()
 testBuildPreviewUsesReasonKeyWhenReasonMissing()
 testBuildPreviewKeepsNewestFirst()
 testFormatLineWrapsSenderInBrackets()
+testFormatLinePrefersRealChannelName()
+testFormatLineFallsBackToKindName()
 testFormattedLineHasSingleBracketAroundSender()
 testBuildSenderTextMakesPlayerLink()
 testBuildSenderTextColorsByClass()
 testBuildSenderTextFallsBackWithoutClientApis()
 testWriteStoresSenderTextAndGuid()
+testWriteStoresChannelNameAndShowsIt()
 testBackfillUsesStoredSenderText()
+testBackfillPrefersStoredChannelName()
+testBackfillOldEntriesFallBackToKindName()
 testTruncateCharsCountsChineseAsOneChar()
 testTruncateCharsHandlesAscii()
 testTruncateCharsOnNonString()

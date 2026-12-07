@@ -142,7 +142,7 @@ local function replayOutcome(key)
     return nil
 end
 
-local function makeDecision(kind, pid, displayName, text, reason, reasonKey, score)
+local function makeDecision(kind, pid, displayName, text, reason, reasonKey, score, channelName)
     return {
         blocked = true,
         reason = reason,
@@ -152,7 +152,27 @@ local function makeDecision(kind, pid, displayName, text, reason, reasonKey, sco
         text = text,
         kind = kind,
         score = score,
+        channelName = channelName, -- 真实频道名（基名），可为 nil，显示时退回种类名
     }
+end
+
+-- 携带真实频道名的频道种类：只有 CHAT_MSG_CHANNEL 事件（arg9 是频道基名，
+-- 如「综合」「交易」与自定义频道名）会被归入这三种。
+-- 说/喊/密语等事件没有频道名，过滤信息窗口继续显示 Locale.KIND_NAMES 的种类名。
+local KINDS_WITH_CHANNEL_NAME = {
+    general = true,
+    zone = true,
+    custom = true,
+}
+
+-- 取判定记录要带的频道基名。种类不带频道名、频道上下文缺失（受限身份路径
+-- 读不了 arg9 时传 nil）或基名本身不可读（ChannelContext 里已守卫）都返回 nil，
+-- 显示层退回 Locale.KIND_NAMES 的种类名。
+function ChatHook.ChannelNameFor(kind, context)
+    if not KINDS_WITH_CHANNEL_NAME[kind] or type(context) ~= "table" then
+        return nil
+    end
+    return context.channelName
 end
 
 -- 关键词匹配：命中即拦截，返回首个命中的词名。
@@ -281,7 +301,7 @@ end
 
 -- 关键词与评分两关。关键词命中不短路评分：被拦下的消息仍累积行为信号，
 -- 用户之后删词时，该玩家的历史仍然有效。
-local function buildDecision(db, settings, kind, pid, displayName, text, now, behavior)
+local function buildDecision(db, settings, kind, pid, displayName, text, now, behavior, channelName)
     -- 重复检查与评分用的是同一份归一化文本，这里算一次两处用；
     -- 小写文本也一并复用，评分里的检测不用再转一次小写。
     local lowered, normalized = ns.ScoreEngine.PrepareText(text)
@@ -309,13 +329,13 @@ local function buildDecision(db, settings, kind, pid, displayName, text, now, be
     -- 重复消息比关键词更具体，优先作为拦截原因
     if duplicate then
         return makeDecision(kind, pid, displayName, text,
-            ns.Locale.REASON_DUPLICATE, "duplicate", score)
+            ns.Locale.REASON_DUPLICATE, "duplicate", score, channelName)
     end
 
     -- 关键词原因对用户更可解释，优先于分值
     if blockedName then
         return makeDecision(kind, pid, displayName, text,
-            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score)
+            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", score, channelName)
     end
 
     -- 同玩家最小间隔：比分值更容易解释「为什么这条被拦」。
@@ -324,12 +344,12 @@ local function buildDecision(db, settings, kind, pid, displayName, text, now, be
         and settings.minIntervalSamePlayer > 0
         and ns.Behavior.CheckInterval(behavior.now, pid, settings.minIntervalSamePlayer) then
         return makeDecision(kind, pid, displayName, text,
-            ns.Locale.REASON_INTERVAL, "interval", score)
+            ns.Locale.REASON_INTERVAL, "interval", score, channelName)
     end
 
     if result and result.blocked then
         return makeDecision(kind, pid, displayName, text,
-            string.format(ns.Locale.REASON_SCORE_FMT, result.score, settings.threshold), "score", score)
+            string.format(ns.Locale.REASON_SCORE_FMT, result.score, settings.threshold), "score", score, channelName)
     end
 
     return nil
@@ -376,12 +396,13 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
         arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
     -- 频道字段（arg9）同样可能不可读：读不了就不做频道判定，Policy 会按
     -- 「其它区域频道」这一保守值处理，精简与关键词对它依然生效。
-    local kind
+    -- 基名可读时随上下文带出，判定记录同样带上真实频道名（限频道类种类）。
+    local context = nil
     if canaccessvalue(arg9) then
-        kind = ns.Policy.Classify(event, ns.ChatPayload.ChannelContext(arg7, arg9))
-    else
-        kind = ns.Policy.Classify(event, nil)
+        context = ns.ChatPayload.ChannelContext(arg7, arg9)
     end
+    local kind = ns.Policy.Classify(event, context)
+    local channelName = ChatHook.ChannelNameFor(kind, context)
 
     if not ns.Policy.ShouldInspect(kind, settings, nil) then
         return
@@ -405,7 +426,7 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
     if blockedName then
         notifyDecision(makeDecision(kind, RESTRICTED_SENDER_KEY,
             ns.Locale.SENDER_RESTRICTED, arg1,
-            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0))
+            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0, channelName))
         discard = true
     else
         -- 精简改写：BuildTransformedArgs 只看文本（arg1），对机密值的其余参数
@@ -431,7 +452,11 @@ end
 -- 保证多聊天框不会重复记账、重复扣分。
 local function decideFirstFrame(db, settings, event, pid, fullName, shortName, guid, text, now,
         arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
-    local kind = ns.Policy.Classify(event, ns.ChatPayload.ChannelContext(arg7, arg9))
+    local context = ns.ChatPayload.ChannelContext(arg7, arg9)
+    local kind = ns.Policy.Classify(event, context)
+    -- 真实频道名（如「交易」）挂进判定记录，过滤信息窗口的频道位优先显示它；
+    -- 说/喊/密语等没有频道名，窗口继续显示「种类名」。
+    local channelName = ChatHook.ChannelNameFor(kind, context)
 
     -- 黑名单优先于一切：设计 §3.2 第 7 步要求它先于豁免判定，
     -- 否则被豁免的玩家（好友 / 队伍成员 / 已关闭的频道）会逃过黑名单。
@@ -439,7 +464,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     local verdict = resolvePlayerVerdict(db, pid, fullName)
     if verdict == "block" then
         notifyDecision(makeDecision(kind, pid, fullName, text,
-            ns.Locale.REASON_BLACKLIST, "blacklist", 0))
+            ns.Locale.REASON_BLACKLIST, "blacklist", 0, channelName))
         return true
     end
     if verdict == "allow" then
@@ -467,7 +492,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     local channelKey = lastChannelKey
     local periodic = ns.Behavior.Sample(behaviorNow, pid, channelKey)
     local decision = buildDecision(db, settings, kind, pid, fullName, text, now,
-        { now = behaviorNow, channelKey = channelKey, periodic = periodic })
+        { now = behaviorNow, channelKey = channelKey, periodic = periodic }, channelName)
     if decision then
         notifyDecision(decision)
         return true
@@ -579,7 +604,8 @@ function ChatHook.Disable()
 end
 
 -- 离线测试导出：仅供 tests/test_chathook.lua 使用，不属于插件接口。
--- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats。
+-- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats，
+-- ChannelNameFor 是本模块内部用的纯函数，导出只为测试。
 ChatHook._test = {
     BehaviorNow = behaviorNow,
     EvaluateKeywords = evaluateKeywords,

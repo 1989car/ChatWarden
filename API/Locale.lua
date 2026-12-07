@@ -78,8 +78,9 @@ L.LIST_IDENTITY_NAME = "仅按名字"
 L.CONTEXT_ADD_BLACKLIST = "加入黑名单"
 L.CONTEXT_ADD_WHITELIST = "加入白名单"
 
--- 频道种类的显示名。键与 Core/Policy.lua 的 CHANNEL_KINDS 一致，
--- 写入过滤 tab 时把内部种类名换成中文。
+-- 频道种类的显示名。键与 Core/Policy.lua 的 CHANNEL_KINDS 一致。
+-- 过滤信息窗口的频道位优先显示真实频道名（判定记录的 channelName），
+-- 这张表是回退：说/喊/密语等非频道事件、老存档记录与频道名不可读时用它。
 L.KIND_NAMES = {
     general = L.CHANNEL_GENERAL,
     zone = L.CHANNEL_ZONE,

@@ -501,7 +501,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <li><code>Ensure()</code> 以 <code>frame.inUse</code> 判断窗口是否被玩家关闭过——关闭后必须重建，否则消息会写进看不见的隐藏窗口；不能用 <code>IsShown()</code> 判断，因为 <code>Toggle()</code> 主动隐藏时仍要继续静默写入。</li>
     <li>重建后从存档 <code>filteredLog</code> 回填最近记录，避免玩家看到空窗。</li>
   </ul>
-  <p>行格式：<code>[时间] [原因] [发送者] (频道) 正文</code>；原因按类型着色：关键词黄、评分橙、黑名单红、重复消息蓝、间隔过短紫。发送者名字带<strong>职业色</strong>（<code>GetPlayerInfoByGUID</code> + <code>RAID_CLASS_COLORS</code>，拿不到职业就不着色），并且是 <code>GetPlayerLink</code> 生成的玩家链接——<strong>点击后弹出的玩家菜单与在正常聊天窗里点击玩家名完全一致</strong>（正常聊天窗的发送者名字用的也是 <code>GetPlayerLink</code>）。</p>
+  <p>行格式：<code>[时间] [原因] [发送者] (频道) 正文</code>；原因按类型着色：关键词黄、评分橙、黑名单红、重复消息蓝、间隔过短紫。频道位优先显示<strong>真实频道名</strong>：判定记录挂了频道基名（载荷 <code>arg9</code>，如「综合」「交易」与自定义频道名，<code>ChatPayload.ChannelContext</code> 在可读时随上下文带出，只有 <code>general/zone/custom</code> 三种接受它）；说/喊/密语、频道名不可读（机密值）与旧存档记录退回 <code>Locale.KIND_NAMES</code> 的种类名。发送者名字带<strong>职业色</strong>（<code>GetPlayerInfoByGUID</code> + <code>RAID_CLASS_COLORS</code>，拿不到职业就不着色），并且是 <code>GetPlayerLink</code> 生成的玩家链接——<strong>点击后弹出的玩家菜单与在正常聊天窗里点击玩家名完全一致</strong>（正常聊天窗的发送者名字用的也是 <code>GetPlayerLink</code>）。</p>
 
   <h3>10.3 玩家右键菜单</h3>
   <p>聊天里的右键菜单由暴雪的好友框架弹出。插件对 <code>MENU_UNIT_FRIEND</code> 与 <code>MENU_UNIT_FRIEND_OFFLINE</code> 两个根描述符注册 <code>Menu.ModifyMenu</code>，追加两项：<strong>加入黑名单 / 加入白名单</strong>。该钩子对已生成与将来生成的菜单都持续生效，插件不需要自己弹菜单。</p>
@@ -523,7 +523,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   scores = { ["玩家键"] = { score, updated, displayName, lastMessage,
                             recentTexts, recentTimes, reasons }, ... },
   recentMessages = { ["玩家键"] = { ["归一化文本"] = 时间戳, ... }, ... },
-  filteredLog = { { time, timeText, reasonKey, channel, sender, text, reason }, ... },
+  filteredLog = { { time, timeText, reasonKey, channel, channelName, sender, senderText, guid, text, reason }, ... },
 }</code></pre>
 
   <h3>11.1 归一化迁移：不按版本号门控</h3>

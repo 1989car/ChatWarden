@@ -95,6 +95,14 @@ end
 -- 频道上下文：由 zoneChannelID 与 GetChannelInfoFromIdentifier 判定
 function ChatPayload.ChannelContext(zoneChannelID, channelBaseName)
     local context = { isGeneralChannel = false, isCustomChannel = false }
+    -- 频道基名（综合、交易、自定义频道名……）可读时随上下文带出，过滤信息窗口的
+    -- 频道位用它代替「其它区域频道」这类种类名。机密值上不能读内容，与
+    -- AccessibleGuid 同一套守卫顺序：先 type 再 canaccessvalue，通过后才比对空串。
+    if type(channelBaseName) == "string"
+            and (not canaccessvalue or canaccessvalue(channelBaseName))
+            and channelBaseName ~= "" then
+        context.channelName = channelBaseName
+    end
     if type(zoneChannelID) == "number" and zoneChannelID > 0 and C_ChatInfo then
         local generalID = C_ChatInfo.GetGeneralChannelID()
         if generalID and zoneChannelID == generalID then

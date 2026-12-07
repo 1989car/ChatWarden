@@ -106,6 +106,7 @@ ns.Policy = H.loadModule("Core/Policy.lua")
 ns.Blacklist = H.loadModule("Core/Blacklist.lua")
 ns.PlayerRegistry = H.loadModule("Core/PlayerRegistry.lua")
 H.loadModuleWithNS("API/Locale.lua", ns)
+H.loadModuleWithNS("API/ChatPayload.lua", ns)
 H.loadModuleWithNS("API/ChatHook.lua", ns)
 
 -- ---------- 准备存档 ----------

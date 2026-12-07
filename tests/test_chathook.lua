@@ -363,6 +363,48 @@ end
 
 testPeriodicSignalReachesScore()
 
+-- ---------- 真实频道名 ----------
+
+local function testChannelNameForChannelKinds()
+    -- general / zone / custom 都来自 CHAT_MSG_CHANNEL，arg9 的基名应取到
+    local context = { channelName = "交易" }
+    H.assertEqual(ChatHook.ChannelNameFor("zone", context), "交易", "区域频道应取基名")
+    H.assertEqual(ChatHook.ChannelNameFor("general", context), "交易", "综合频道同样取基名")
+    H.assertEqual(ChatHook.ChannelNameFor("custom", context), "交易", "自定义频道同样取基名")
+end
+
+local function testChannelNameForNonChannelKinds()
+    -- 说/喊/密语/私密类没有频道名：给什么都不要，保持种类名显示
+    local context = { channelName = "碰巧有值" }
+    H.assertNil(ChatHook.ChannelNameFor("say", context), "说不应带频道名")
+    H.assertNil(ChatHook.ChannelNameFor("whisper", context), "密语不应带频道名")
+    H.assertNil(ChatHook.ChannelNameFor("private", context), "私密类不应带频道名")
+end
+
+local function testChannelNameForMissingNameOrContext()
+    H.assertNil(ChatHook.ChannelNameFor("zone", nil),
+        "频道上下文缺失（受限身份路径读不了 arg9）应返回 nil")
+    H.assertNil(ChatHook.ChannelNameFor("custom", { isCustomChannel = true }),
+        "基名不可读时上下文没有 channelName，应返回 nil")
+end
+
+local function testBuildDecisionCarriesChannelName()
+    local db = duplicateDb()
+    local settings = decisionSettings()
+    T.BuildDecision(db, settings, "zone", "张三-甲", "张三", "收金", 1000, nil, "交易")
+    local decision = T.BuildDecision(db, settings, "zone", "张三-甲", "张三", "收金", 1003, nil, "交易")
+    H.assertNotNil(decision, "10 秒内重复发言应被拦")
+    if decision then
+        H.assertEqual(decision.reasonKey, "duplicate", "重复消息应先于其它原因")
+        H.assertEqual(decision.channelName, "交易", "判定记录应带上真实频道名")
+    end
+end
+
+testChannelNameForChannelKinds()
+testChannelNameForNonChannelKinds()
+testChannelNameForMissingNameOrContext()
+testBuildDecisionCarriesChannelName()
+
 -- ---------- 消息精简与改写 ----------
 
 local function condenseArgs(text)
@@ -475,6 +517,12 @@ do
     ns.FilterLog = H.loadModuleWithNS("API/FilterLog.lua", ns)
     ns.Locale.SENDER_RESTRICTED = "（身份受限）"
 
+    -- 捕获判定总线上的记录，核对判定记录里挂的字段（频道名等）
+    local decisions = {}
+    ns.FilterLog.OnDecision(function(decision)
+        decisions[#decisions + 1] = decision
+    end)
+
     local function callFilter(text, playerName, lineID, event)
         return { captured(nil, event or "CHAT_MSG_SAY", text,
             playerName, "通用", "测试频道", playerName, "", 37, 9, "大脚世界频道",
@@ -511,6 +559,11 @@ do
     H.assertTrue(keywordHit[1] == true, "受限身份命中关键词的消息应被拦截")
     H.assertEqual(ChatHook.SecretStats().restrictedSender, statsBefore + 2,
         "关键词路径同样应累计 restrictedSender 计数")
+    -- 发送者不可读但频道基名（arg9）可读：判定记录同样应带上真实频道名
+    local restrictedDecision = decisions[#decisions]
+    H.assertNotNil(restrictedDecision, "受限身份的关键词拦截应通知判定总线")
+    H.assertEqual(restrictedDecision.senderKey, "restricted", "受限身份应走受限键")
+    H.assertEqual(restrictedDecision.channelName, "大脚世界频道", "受限身份路径也应带真实频道名")
 
     -- 4) 整条载荷不可读：原样放行并计数
     local lockedBefore = ChatHook.SecretStats().lockedAll
@@ -532,6 +585,12 @@ do
     H.assertTrue(firstBlock[1] == true, "第一个聊天框应拦截关键词消息")
     local secondBlock = callFilter("代练速来", "李四", 555, "CHAT_MSG_CHANNEL")
     H.assertTrue(secondBlock[1] == true, "第二个聊天框必须重放拦截决定，不能放行原文")
+    -- 正常路径：判定记录挂频道基名（桩环境里 arg7=37 不等于综合频道 ID，
+    -- GetChannelInfoFromIdentifier 返回 Custom 类型，因此种类是 custom）
+    local blockedDecision = decisions[#decisions]
+    H.assertNotNil(blockedDecision, "关键词拦截应通知判定总线")
+    H.assertEqual(blockedDecision.kind, "custom", "桩环境里该频道应归入自定义频道")
+    H.assertEqual(blockedDecision.channelName, "大脚世界频道", "正常路径判定应带真实频道名")
 
     -- 5b. 改写重放：整段重复消息在两个聊天框得到同一份摘要
     local firstRewrite = callFilter(string.rep("刷屏", 15), "王五", 666, "CHAT_MSG_CHANNEL")

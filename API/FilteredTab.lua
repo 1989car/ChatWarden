@@ -101,22 +101,27 @@ end
 
 -- 组装一行日志文本。发送者部分由调用方准备好（自带一层方括号、颜色与链接），
 -- 格式串里不再给它包方括号，否则会显示成两层「[[名字]]」。
-function FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text)
+-- channelName 是真实频道名（频道基名，如「交易」），有它就不显示「其它区域频道」
+-- 这类种类名；老存档记录、说/喊/密语与机密值场景没有它，退回种类名。
+function FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text, channelName)
     local color = REASON_COLORS[reasonKey] or "|cffffffff"
-    local kindText = ns.Locale.KIND_NAMES[kind] or tostring(kind or "?")
+    local channelText = ns.Locale.KIND_NAMES[kind] or tostring(kind or "?")
+    if type(channelName) == "string" and channelName ~= "" then
+        channelText = channelName
+    end
     return string.format(
         ns.Locale.FILTERED_LOG_FORMAT,
         tostring(timeText or formatTime()),
         color .. tostring(reason) .. "|r",
         tostring(senderText or "?"),
-        kindText,
+        channelText,
         tostring(text or "")
     )
 end
 
 -- 写一行到窗口。窗口与存档记录的格式必须一致，因此统一走这里。
-local function addLine(target, timeText, reasonKey, reason, senderText, kind, text)
-    target:AddMessage(FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text))
+local function addLine(target, timeText, reasonKey, reason, senderText, kind, text, channelName)
+    target:AddMessage(FilteredTab.FormatLine(timeText, reasonKey, reason, senderText, kind, text, channelName))
 end
 
 -- 重建窗口后回填存档里的最近记录（最多 logLimit 条），避免玩家看到一个空窗。
@@ -137,7 +142,7 @@ local function backfill(target)
             senderText = FilteredTab.BuildSenderText(entry.sender, entry.guid)
         end
         addLine(target, entry.timeText, entry.reasonKey, entry.reason, senderText,
-            entry.channel, entry.text)
+            entry.channel, entry.text, entry.channelName)
     end
 end
 
@@ -213,17 +218,19 @@ function FilteredTab.Write(decision)
             target:SetMaxLines(limit)
         end
         addLine(target, timeText, decision.reasonKey, decision.reason, senderText,
-            decision.kind, decision.text)
+            decision.kind, decision.text, decision.channelName)
     end
 
     -- 即使窗口创建失败也要记账，避免「记录」随界面故障一起丢失。
     -- timeText / reasonKey 为窗口重建后的回填服务（时间与原因颜色）；
-    -- senderText 存格式化后的发送者（带颜色与链接），sender 存纯名字给预览用。
+    -- senderText 存格式化后的发送者（带颜色与链接），sender 存纯名字给预览用；
+    -- channelName 存真实频道名（可能为 nil），回填时才能还原频道位。
     current.filteredLog[#current.filteredLog + 1] = {
         time = now,
         timeText = timeText,
         reasonKey = decision.reasonKey,
         channel = decision.kind,
+        channelName = decision.channelName,
         sender = decision.sender,
         senderText = senderText,
         guid = guid,

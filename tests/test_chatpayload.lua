@@ -34,9 +34,34 @@ local function testChannelContextDefaults()
     H.assertFalse(ctx.isCustomChannel, "无 C_ChatInfo 时不应误判自定义频道")
 end
 
+-- ---------- 频道基名（过滤信息窗口显示用） ----------
+
+local function testChannelContextCarriesReadableBaseName()
+    local ctx = ChatPayload.ChannelContext(37, "大脚世界频道")
+    H.assertEqual(ctx.channelName, "大脚世界频道", "可读的频道基名应随上下文带出")
+    H.assertNil(ChatPayload.ChannelContext(1, nil).channelName, "没有基名时不应带出该字段")
+end
+
+local function testChannelContextRejectsBlankBaseName()
+    H.assertNil(ChatPayload.ChannelContext(1, "").channelName, "空基名不应带出")
+end
+
+local function testChannelContextSkipsSecretBaseName()
+    -- 真机在聊天锁定期间 arg9 可能是机密值：canaccessvalue 判不可读时不能带出
+    local saved = _G.canaccessvalue
+    _G.canaccessvalue = function() return false end
+    local ok, ctx = pcall(ChatPayload.ChannelContext, 1, "交易")
+    _G.canaccessvalue = saved
+    H.assertTrue(ok, "机密值守卫不应抛错")
+    H.assertNil(ctx.channelName, "不可读的基名不应带出")
+end
+
 testNormalizeSenderFallsBackToDashSplit()
 testNormalizeSenderRejectsEmpty()
 testAccessibleGuidGuards()
 testChannelContextDefaults()
+testChannelContextCarriesReadableBaseName()
+testChannelContextRejectsBlankBaseName()
+testChannelContextSkipsSecretBaseName()
 
 print("PASS: test_chatpayload")
