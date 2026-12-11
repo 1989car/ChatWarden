@@ -21,7 +21,23 @@ lua5.1 tests/run.lua
 
 期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
 
-测试只覆盖能脱游戏运行的部分：`Core/` 七个模块（名单条目增删在 `tests/test_listeditor.lua`），加上 `API/ChatHook.lua`（`DedupeKey` 等真机接口直接测；`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision` 等纯逻辑收敛在 `ChatHook._test` 测试面上，还有一段 stub 游戏全局驱动 `Enable()` 注册回调的全路径集成）、`API/ChatPayload.lua`（`tests/test_chatpayload.lua`，离线走无 Ambiguate / 无 C_ChatInfo 的保守缺省路径）、`API/FilterLog.lua`（`tests/test_filterlog.lua`，回调分发与容错），以及 `API/ScoreStore.lua` 的 `GetVisibleList`。名单条目升级与旧评分迁移分别在 `tests/test_playerregistry.lua`（`UpgradeNameEntries`）与 `tests/test_storage.lua`（`MergeLegacyScores`）里测。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
+测试只覆盖能脱游戏运行的部分：`Core/` 七个模块（名单条目增删在 `tests/test_listeditor.lua`），加上 `API/ChatHook.lua`（`DedupeKey` 等真机接口直接测；`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision` 等纯逻辑收敛在 `ChatHook._test` 测试面上，还有一段 stub 游戏全局驱动 `Enable()` 注册回调的全路径集成）、`API/ChatPayload.lua`（`tests/test_chatpayload.lua`，离线走无 Ambiguate / 无 C_ChatInfo 的保守缺省路径）、`API/FilterLog.lua`（`tests/test_filterlog.lua`，回调分发与容错）、`API/RawLog.lua`（`tests/test_rawlog.lua`，语料缓冲、ChatHook 捕获接线与导出往返），以及 `API/ScoreStore.lua` 的 `GetVisibleList`。名单条目升级与旧评分迁移分别在 `tests/test_playerregistry.lua`（`UpgradeNameEntries`）与 `tests/test_storage.lua`（`MergeLegacyScores`）里测。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
+
+## 原始聊天语料导出
+
+把真实聊天固化成离线测试语料的完整流程（调试功能，见 `API/RawLog.lua` 顶部注释）：
+
+1. 游戏里打开设置面板的「记录原始聊天语料」开关（`rawLogEnabled`，默认关）。之后每条消息的原始载荷与当时的判定结果进入存档里的环形缓冲，最多 1000 条、旧的先被挤出。
+2. 正常游玩攒语料，然后**登出或 `/reload`**——客户端在这一刻才把存档写入 `WTF\Account\<账号>\SavedVariables\ChatWarden.lua`。
+3. 用本机 Lua 把缓冲抽成独立语料文件：
+
+   ```bash
+   lua5.1 tests/export_corpus.lua "WTF/Account/<账号>/SavedVariables/ChatWarden.lua" -o corpus.lua
+   ```
+
+   产物是 `return { ... }` 形式的记录数组（字段说明见 `API/RawLog.lua` 顶部注释），测试里 `dofile` 后即可逐条重放回过滤管线，对比规则改动前后的判定差异。
+
+边界：机密值消息（过图聊天锁定期间）不可读，不入缓冲，机密值字段也绝不进存档；语料只覆盖插件已注册的 14 个聊天事件，且只在插件总开关开启期间捕获。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空缓冲。导出脚本同时被 `tests/test_rawlog.lua` 以往返方式覆盖：构造模拟存档 → `Export` → `dofile` 载回逐字段断言。
 
 ## 静态检查
 
@@ -38,7 +54,7 @@ luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua
 1. 把仓库目录放到客户端 `Interface/AddOns/ChatWarden`（开发时推荐用下面的 link 模式，免拷贝）。
 2. 改代码后在游戏里执行 `/reload` 重载 UI。
 3. 用 `/cwz status` 确认设置与评分概览，`/cwz tab` 确认过滤窗口能显示。
-4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（六个开关、四个滑块、频道开关），五个子分类（过滤信息、关键词、自动评分、黑名单、白名单）都在、两级折叠正常。
+4. 打开「设置 → 插件 → ChatWarden」，确认父分类里就是常规内容（七个开关、四个滑块、频道开关），五个子分类（过滤信息、关键词、自动评分、黑名单、白名单）都在、两级折叠正常。
 5. 重启客户端后确认 `ChatWardenDB` 仍被加载（评分与名单还在）。
 
 ## link 模式开发流程

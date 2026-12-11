@@ -27,6 +27,7 @@ tests/              离线断言
 | `API/Locale.lua` | 全部界面文本（简体中文） |
 | `API/ChatPayload.lua` | 聊天载荷适配：机密值保护（`AccessibleGuid`）、发送者规范化（`NormalizeSender`）、好友 / 公会 / 队伍豁免查询、频道上下文判定——ChatHook 里所有触碰游戏 API 与载荷机密值的代码都在这里 |
 | `API/FilterLog.lua` | 过滤日志总线：判定回调注册（`OnDecision`）与一对多分发（`Notify`），单个监听者出错只打印不影响其余 |
+| `API/RawLog.lua` | 原始聊天语料缓冲（调试，`rawLogEnabled` 默认关）：`Begin` 把载荷快照写入存档环形缓冲 `rawLog`（容量 1000，旧的先挤出），`Complete` 补记判定结果；随 SavedVariables 落盘，由 `tests/export_corpus.lua` 导出成离线测试语料 |
 | `API/ChatHook.lua` | 过滤器注册/注销、去重环、判定管线（关键词 → 黑白名单 → 行为 → 评分）、改写与多聊天框重放；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
@@ -48,6 +49,8 @@ tests/              离线断言
    ├─ ChatPayload.NormalizeSender（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
    ├─ 登记玩家（GUID / 完整名 / 短名写入 Core/PlayerRegistry 的登记表）
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行
+   ├─ 语料捕获（调试开关 rawLogEnabled 开启时：先记原始载荷快照，
+   │   判定完成后补记拦截 / 精简改写 / 放行；关闭时整条路径零写入）
    ├─ Policy.Classify → 频道类别
    │
    ├─ resolvePlayerVerdict

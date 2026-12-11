@@ -17,6 +17,7 @@ Core\ListEditor.lua
 API\Locale.lua
 API\ChatPayload.lua
 API\FilterLog.lua
+API\RawLog.lua
 API\ChatHook.lua
 API\ScoreStore.lua
 API\FilteredTab.lua

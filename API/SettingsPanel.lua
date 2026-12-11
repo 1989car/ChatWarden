@@ -643,6 +643,7 @@ function SettingsPanel.Register()
     registerToggle(category, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
     registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
     registerToggle(category, "condenseEnabled", L.TOGGLE_CONDENSE, L.TOGGLE_CONDENSE_TOOLTIP, false)
+    registerToggle(category, "rawLogEnabled", L.TOGGLE_RAWLOG, L.TOGGLE_RAWLOG_TOOLTIP, false)
 
     registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))

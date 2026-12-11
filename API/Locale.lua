@@ -26,6 +26,8 @@ L.TOGGLE_EXEMPT_FRIENDS = "豁免好友与队友"
 L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP = "好友、公会成员、队伍与团队成员不参与过滤与计分。"
 L.TOGGLE_CONDENSE = "精简重复内容"
 L.TOGGLE_CONDENSE_TOOLTIP = "把整段重复的发言压缩成一行摘要。只影响公共频道与喊话。"
+L.TOGGLE_RAWLOG = "记录原始聊天语料"
+L.TOGGLE_RAWLOG_TOOLTIP = "调试用：把最近的聊天消息（原始载荷与当时的判定结果）存进存档，最多 1000 条，登出或 /reload 时写入存档文件。用仓库里的 tests/export_corpus.lua 可导出成测试语料。"
 
 L.SLIDER_THRESHOLD = "屏蔽阈值"
 L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"
@@ -105,6 +107,10 @@ L.SIGNAL_NAMES = {
 L.SLASH_RESET_DONE = "评分记录已清空。"
 -- %s 是实际生效的命令名（见 ChatWarden.lua 的 pickSlashCommand）
 L.SLASH_USAGE_RESET = "用法：%s reset scores"
+-- 语料记录状态：开关、当前条数、容量
+L.SLASH_RAWLOG_STATUS_FMT = "语料记录：%s，已存 %d/%d 条"
+L.SLASH_RAWLOG_CLEARED = "语料记录已清空。"
+L.SLASH_USAGE_RAWLOG = "用法：%s rawlog [clear]"
 -- 斜杠命令改名提示（只显示一次）
 L.SLASH_RENAMED_NOTICE = "斜杠命令已改为 %s：原来的 /cw 与游戏自带的密语命令同名，会导致点击聊天里的玩家名无法进入密语。"
 -- 命令名变化提示：第 1 个 %s 是现在的命令，第 2 个是上次生效的命令。

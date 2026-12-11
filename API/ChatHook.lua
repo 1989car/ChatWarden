@@ -175,6 +175,23 @@ function ChatHook.ChannelNameFor(kind, context)
     return context.channelName
 end
 
+-- 语料用的载荷快照（调试，见 API/RawLog.lua）：逐字段过 canaccessvalue，
+-- 机密值不入缓冲——缓冲会随 SavedVariables 序列化写盘，而机密值不能进存档。
+-- 不可读的槽位留空，快照因此可能带洞；离线重放按 [n] 显式键取值不受影响。
+local function capturePayloadArgs(arg1, arg2, arg3, arg4, arg5, arg6,
+        arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    local raw = { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9,
+        arg10, arg11, arg12, arg13, arg14 }
+    local out = {}
+    for i = 1, 14 do
+        local value = raw[i]
+        if value ~= nil and canaccessvalue(value) then
+            out[i] = value
+        end
+    end
+    return out
+end
+
 -- 关键词匹配：命中即拦截，返回首个命中的词名。
 -- 词表里只有「拦截」一种动作——评分完全由行为信号决定，关键词不再折算分值。
 -- settings.keywordEnabled 控制整个关键词阶段：关掉后既不拦截也不影响其它判定。
@@ -420,13 +437,30 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
         return replayOutcome(key)
     end
 
+    -- 语料记录：受限身份路径只有逐字段确认过可读的部分能入缓冲
+    --（arg1 在入口已确认；arg9 可读时 context 才存在；arg11 与去重键同一条件）。
+    -- 发送者（arg2）与其余未确认字段一律不进缓冲。
+    local record = nil
+    if ns.RawLog then
+        local snapshot = { [1] = arg1 }
+        if context then
+            snapshot[9] = arg9
+        end
+        if canaccessvalue(arg11) and (arg11 or 0) ~= 0 then
+            snapshot[11] = arg11
+        end
+        record = ns.RawLog.Begin(db, event, ChatHook.Now(), snapshot, true)
+    end
+
     local discard = false
     local args = nil
+    local decision = nil
     local blockedName = evaluateKeywords(db, settings, arg1)
     if blockedName then
-        notifyDecision(makeDecision(kind, RESTRICTED_SENDER_KEY,
+        decision = makeDecision(kind, RESTRICTED_SENDER_KEY,
             ns.Locale.SENDER_RESTRICTED, arg1,
-            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0, channelName))
+            string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0, channelName)
+        notifyDecision(decision)
         discard = true
     else
         -- 精简改写：BuildTransformedArgs 只看文本（arg1），对机密值的其余参数
@@ -436,6 +470,9 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
             settings.condenseEnabled)
     end
     storeOutcome(key, discard, args)
+    if record then
+        ns.RawLog.Complete(record, discard, args, decision)
+    end
     if discard then
         return true
     end
@@ -447,7 +484,8 @@ end
 
 -- 第一帧的完整判定：只有第一个收到这条消息的聊天框走这里，
 -- 之后同键的回调直接重放它的决定（见 onChatEvent 末尾的 claim/store/replay）。
--- 返回 discard（是否拦截）与 args（改写后的 14 参数表，nil = 放行不改写）。
+-- 返回 discard（是否拦截）、args（改写后的 14 参数表，nil = 放行不改写）
+-- 与 decision（判定记录表，放行路径为 nil；语料补记用它取原因文案）。
 -- 只在这一个地方写过滤日志（FilterLog.Notify）与行为状态（Sample / MarkAccepted），
 -- 保证多聊天框不会重复记账、重复扣分。
 local function decideFirstFrame(db, settings, event, pid, fullName, shortName, guid, text, now,
@@ -463,12 +501,13 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     -- 白名单紧随其后、先于频道开关与豁免，语义是「这个玩家永远不拦」。
     local verdict = resolvePlayerVerdict(db, pid, fullName)
     if verdict == "block" then
-        notifyDecision(makeDecision(kind, pid, fullName, text,
-            ns.Locale.REASON_BLACKLIST, "blacklist", 0, channelName))
-        return true
+        local decision = makeDecision(kind, pid, fullName, text,
+            ns.Locale.REASON_BLACKLIST, "blacklist", 0, channelName)
+        notifyDecision(decision)
+        return true, nil, decision
     end
     if verdict == "allow" then
-        return false
+        return false, nil, nil
     end
 
     -- 豁免判定只有开了「豁免好友」才用得到发送者信息；
@@ -478,7 +517,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
         senderInfo = ns.ChatPayload.SenderExemptions(shortName, guid)
     end
     if not ns.Policy.ShouldInspect(kind, settings, senderInfo) then
-        return false
+        return false, nil, nil
     end
 
     local behaviorNow = behaviorNow()
@@ -495,7 +534,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
         { now = behaviorNow, channelKey = channelKey, periodic = periodic }, channelName)
     if decision then
         notifyDecision(decision)
-        return true
+        return true, nil, decision
     end
 
     -- 放行：刷新「上次放行时间」，作为间隔计时的起点。
@@ -509,9 +548,9 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
         { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
         settings.condenseEnabled)
     if transformed then
-        return false, transformed
+        return false, transformed, nil
     end
-    return false
+    return false, nil, nil
 end
 
 local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
@@ -570,9 +609,20 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
         return replayOutcome(key)
     end
 
-    local discard, args = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
+    -- 语料记录（调试，默认关）：第一帧先记原始载荷快照，判定完成后补记结果。
+    -- Begin 在 rawLogEnabled 关闭时返回 nil，后续 Complete 跳过，整条路径零写入。
+    local record = nil
+    if ns.RawLog then
+        record = ns.RawLog.Begin(db, event, now, capturePayloadArgs(
+            arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14))
+    end
+
+    local discard, args, decision = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
         text, now, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
     storeOutcome(key, discard, args)
+    if record then
+        ns.RawLog.Complete(record, discard, args, decision)
+    end
     if discard then
         return true
     end

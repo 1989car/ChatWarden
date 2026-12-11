@@ -1,6 +1,6 @@
 # 设置项说明
 
-设置入口：游戏「设置 → 插件 → ChatWarden」、输入 `/cwz`，或小地图按钮右键（见[小地图按钮](#小地图按钮)）。父分类 ChatWarden 自身直接显示常规内容（六个开关、四个滑块、频道开关），下挂「关键词」「自动评分」「黑名单」「白名单」「过滤信息」五个子分类。
+设置入口：游戏「设置 → 插件 → ChatWarden」、输入 `/cwz`，或小地图按钮右键（见[小地图按钮](#小地图按钮)）。父分类 ChatWarden 自身直接显示常规内容（七个开关、四个滑块、频道开关），下挂「关键词」「自动评分」「黑名单」「白名单」「过滤信息」五个子分类。
 
 所有设置存放在账号级存档 `ChatWardenDB.settings` 下，换角色不丢失；改动立即生效并写入存档，没有「应用」按钮。
 
@@ -16,6 +16,7 @@
 | 启用过滤信息 tab | `filteredTabEnabled` | 开 | 关闭后不再向过滤 tab 写入（窗口与已有内容保留） | `API/FilteredTab.lua` 的 `Write` |
 | 豁免好友与队友 | `exemptFriends` | 开 | 好友、公会成员、队伍与团队成员不参与过滤与计分。作用于所有受检频道（综合、其它区域、自定义频道、说、喊、密语），公共频道同样豁免 | `Core/Policy.lua` 的 `ShouldInspect` |
 | 精简重复内容 | `condenseEnabled` | 关 | 开启后把整段重复的发言压缩成一行摘要显示（如 `[精简] 刷屏 ×15`）。只影响公共频道与喊话，密语与私密频道不压缩。只处理整段重复：至少 12 个字符、重复单元最长 48 个字符；末组不完整但与重复单元前缀一致（分隔符只写在组与组之间、末组被截断）时按多出一组并入次数。压缩后不比原文短就不改写。过图读图期间收到的消息受客户端机密值保护（聊天锁定）：整条不可读时无法精简，发送者名字不可读但正文可读时仍会精简（受限身份路径） | `API/ChatHook.lua` 的 `BuildTransformedArgs` 与受限身份路径，`Core/Behavior.lua` 的 `Condense` |
+| 记录原始聊天语料 | `rawLogEnabled` | 关 | 调试用。开启后把每条消息的原始载荷（14 个事件参数的逐字段快照，机密值字段留空）与当时的判定结果（拦截 / 精简改写 / 放行及原因）存进存档的环形缓冲 `rawLog`，最多 1000 条，登出或 `/reload` 时随存档写入 `SavedVariables\ChatWarden.lua`。用仓库里的 `tests/export_corpus.lua` 可把缓冲导出成离线测试语料（见 [development.md](development.md)）。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空 | `API/RawLog.lua` 的 `Begin`/`Complete`，`API/ChatHook.lua` 的捕获接线 |
 | 屏蔽阈值 | `threshold` | 20 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
 | 半衰期（分钟） | `halfLifeMinutes` | 30 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
 | 过滤记录条数上限 | `logLimit` | 200 | 过滤 tab 与存档 `filteredLog` 最多保留的条数，范围 50–500 | `API/FilteredTab.lua` 的 `Write` |

@@ -160,6 +160,11 @@ local function printStatus()
         printToPlayer(string.format("机密值消息：整条不可读 %d 条，受限身份 %d 条",
             stats.lockedAll, stats.restrictedSender))
     end
+    -- 语料记录（调试）：状态里带上开关与缓冲占用量
+    if ns.RawLog then
+        printToPlayer(string.format(ns.Locale.SLASH_RAWLOG_STATUS_FMT,
+            tostring(settings.rawLogEnabled), ns.RawLog.Count(db), ns.RawLog.CAPACITY))
+    end
     local list = ns.ScoreStore.GetVisibleList(db, ns.ChatHook.Now())
     printToPlayer(string.format("评分记录 %d 条", #list))
     for i = 1, math.min(#list, 5) do
@@ -216,6 +221,23 @@ local function runSelfCheck()
     end
 end
 
+-- 语料记录子命令：无参数显示状态，clear 清空缓冲（见 API/RawLog.lua）
+local function handleRawLog(subCommand)
+    local db = ns.Storage.GetDB()
+    ns.Storage.EnsureDefaults(db)
+    if subCommand == "clear" then
+        ns.RawLog.Clear(db)
+        printToPlayer(ns.Locale.SLASH_RAWLOG_CLEARED)
+        return
+    end
+    if subCommand then
+        printToPlayer(string.format(ns.Locale.SLASH_USAGE_RAWLOG, ns.SlashCommand))
+        return
+    end
+    printToPlayer(string.format(ns.Locale.SLASH_RAWLOG_STATUS_FMT,
+        tostring(db.settings.rawLogEnabled), ns.RawLog.Count(db), ns.RawLog.CAPACITY))
+end
+
 local function handleSlash(input)
     local command = string.match(input or "", "^%s*([^%s]+)")
     command = command and string.lower(command) or ""
@@ -237,6 +259,8 @@ local function handleSlash(input)
         end
     elseif command == "test" then
         runSelfCheck()
+    elseif command == "rawlog" then
+        handleRawLog(string.match(input or "", "^%s*rawlog%s+(%S+)"))
     else
         ns.SettingsPanel.Open()
     end

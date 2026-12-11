@@ -79,6 +79,8 @@ local DEFAULT_SETTINGS = {
     logLimit = 200,
     minIntervalSamePlayer = 3,
     condenseEnabled = false,
+    -- 原始聊天语料记录（调试用，见 API/RawLog.lua）：默认关。
+    rawLogEnabled = false,
     -- 小地图按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。拖动时写回。
     minimapAngle = 210,
     channels = DEFAULT_CHANNEL_FLAGS,
@@ -335,6 +337,10 @@ function Storage.EnsureDefaults(db)
     end
     if type(db.filteredLog) ~= "table" then
         db.filteredLog = {}
+    end
+    -- 原始聊天语料缓冲：环形数组（旧→新），容量与挤出逻辑在 API/RawLog.lua。
+    if type(db.rawLog) ~= "table" then
+        db.rawLog = {}
     end
     -- 玩家身份登记表：GUID ↔ 名字的对应关系，供按名字反查身份与改名跟随使用。
     if type(db.players) ~= "table" then

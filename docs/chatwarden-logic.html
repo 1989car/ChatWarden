@@ -230,6 +230,8 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <tr><td><code>/cwz tab</code></td><td>切换「过滤信息」聊天 tab 的显示</td></tr>
       <tr><td><code>/cwz status</code></td><td>打印开关状态、阈值、半衰期与评分记录前 5 名</td></tr>
       <tr><td><code>/cwz reset scores</code></td><td>清空全部评分记录（等同立即解除所有屏蔽）</td></tr>
+      <tr><td><code>/cwz rawlog</code></td><td>查看原始聊天语料的开关状态与已存条数（调试，见 <code>API/RawLog.lua</code>）</td></tr>
+      <tr><td><code>/cwz rawlog clear</code></td><td>清空原始聊天语料缓冲（<code>db.rawLog</code>）</td></tr>
       <tr><td><code>/cwz test</code></td><td>自检：去重键、关键词包含匹配、私密频道归类、低阈值下的链接拦截</td></tr>
     </tbody>
   </table>
@@ -264,6 +266,11 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <div class="step"><span class="t">会话内去重</span><span class="tag pass">重复则重放决定</span>
       <div class="f">ChatHook.DedupeKey(event, senderKey, text, arg11, now, arg9) → claimSeen / replayOutcome</div>
       <div>同一条消息会在每个聊天框各回调一次：只有第一个处理的聊天框做完整判定（拦截 / 改写 / 放行），之后的聊天框重放同一份决定——被拦的消息在所有聊天框都不显示，<code>[精简]</code> 摘要各框一致，评分与过滤日志只在第一帧记账。键优先用 <code>lineID</code>：<code>event:lineID:频道基础名</code>；没有 lineID 时退化为 <code>event:sender:text:秒级时间戳</code>。拼进频道基础名是为了区分「综合频道与某自定义频道里的同号消息」。决策表只在内存里，上限 200 条。</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="step"><span class="t">语料捕获（调试开关，默认关）</span><span class="tag pass">关闭则零写入</span>
+      <div class="f">ns.RawLog.Begin(db, event, now, capturePayloadArgs(arg1..arg14))</div>
+      <div><code>rawLogEnabled</code> 开启时，第一帧把 14 个载荷参数逐字段过 <code>canaccessvalue</code> 后存进存档环形缓冲 <code>db.rawLog</code>（最多 1000 条，旧的先挤出），判定完成后 <code>RawLog.Complete</code> 补记拦截 / 精简改写 / 放行与原因。机密值字段一律不入缓冲——缓冲会随 SavedVariables 写盘。受限身份路径同样捕获，但只存确认可读的字段并带 <code>restricted</code> 标记。用仓库里的 <code>tests/export_corpus.lua</code> 可把缓冲导出成离线测试语料；<code>/cwz rawlog</code> 查看状态、<code>/cwz rawlog clear</code> 清空。</div>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">频道分类</span>
@@ -472,12 +479,13 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
   <table>
     <thead><tr><th>分组</th><th>控件</th><th>存档键</th></tr></thead>
     <tbody>
-      <tr><td rowspan="6">父分类「ChatWarden」</td><td>启用插件（关闭即 <code>ChatHook.Disable()</code>）</td><td><code>settings.enabled</code></td></tr>
+      <tr><td rowspan="7">父分类「ChatWarden」</td><td>启用插件（关闭即 <code>ChatHook.Disable()</code>）</td><td><code>settings.enabled</code></td></tr>
       <tr><td>启用关键词过滤</td><td><code>settings.keywordEnabled</code></td></tr>
       <tr><td>启用自动评分</td><td><code>settings.scoreEnabled</code></td></tr>
       <tr><td>启用过滤信息 tab</td><td><code>settings.filteredTabEnabled</code></td></tr>
       <tr><td>豁免好友与队友</td><td><code>settings.exemptFriends</code></td></tr>
       <tr><td>精简重复内容（默认关）</td><td><code>settings.condenseEnabled</code></td></tr>
+      <tr><td>记录原始聊天语料（调试，默认关）</td><td><code>settings.rawLogEnabled</code></td></tr>
       <tr><td rowspan="4">滑块</td><td>屏蔽阈值（5–50，默认 20）</td><td><code>settings.threshold</code></td></tr>
       <tr><td>半衰期（1–60 分钟，默认 30）</td><td><code>settings.halfLifeMinutes</code></td></tr>
       <tr><td>过滤记录条数上限（50–500，步长 10，默认 200）</td><td><code>settings.logLimit</code></td></tr>
