@@ -156,8 +156,11 @@ function Behavior.Sample(now, senderKey, channelKey)
         and deviation(d3, d4) <= DEVIATION_LIMIT
 end
 
--- 少于这么多字符不值得压缩（压缩后的前缀与计数会吃掉收益）
-local CONDENSE_MIN_LENGTH = 30
+-- 少于这么多字符不值得压缩。门槛只挡「连重复单元都拼不出来的碎句」，
+-- 真正的收益判断收在 ChatHook.BuildTransformedArgs：压缩后不比原文短就不改写。
+-- 实测案例（交易频道刷屏）：3 组「[召唤大地公主]」共 24 个字符，
+-- 旧的 30 字符门槛把它整条挡在门外，而那次改写本可省掉近一半字节。
+local CONDENSE_MIN_LENGTH = 12
 -- 候选周期上限：超过这个长度的重复单元不压缩。
 -- 真实刷屏常见「短语 + 长填充符」形态，单元可达几十个字符
 -- （实例：塑造者之台来个N + 18 个波浪线 = 25 字符），16 挡不住这类消息；
@@ -187,6 +190,10 @@ end
 
 -- 把整段重复的文本压成「重复单元 + 次数 + 尾部」。
 -- 只处理整段重复：不是整段重复的文本一律不改写。
+-- 末组不完整但恰为重复单元的前缀时（分隔符只写在组与组之间、或最后一组
+-- 被输入截断，都是这种形态），并进次数后丢弃——留在尾部会把又一份重复
+-- 原文原样带进摘要，精简就失去了意义。次数因此按「出现了几组」理解，
+-- 末组允许不完整。
 -- 不可压缩时返回 nil，否则返回 { head = string, count = number, tail = string }。
 function Behavior.Condense(text)
     if type(text) ~= "string" then
@@ -215,13 +222,29 @@ function Behavior.Condense(text)
             for i = 1, d do
                 head[i] = chars[i]
             end
+            -- 尾组并算：尾部若恰为单元的前缀（末组被截断、分隔符只写在
+            -- 组与组之间，都是这种形态），按「多出一组」计入次数并丢弃
+            -- 尾部——留在尾部会把又一份重复原文原样带进摘要。
+            local tailStart = k * d + 1
+            local extra = 0
+            if tailStart <= n then
+                extra = 1
+                for i = tailStart, n do
+                    if chars[i] ~= chars[i - tailStart + 1] then
+                        extra = 0
+                        break
+                    end
+                end
+            end
             local tail = {}
-            for i = k * d + 1, n do
-                tail[#tail + 1] = chars[i]
+            if extra == 0 then
+                for i = tailStart, n do
+                    tail[#tail + 1] = chars[i]
+                end
             end
             return {
                 head = table.concat(head),
-                count = k,
+                count = k + extra,
                 tail = table.concat(tail),
             }
         end

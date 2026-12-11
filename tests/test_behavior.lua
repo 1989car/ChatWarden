@@ -133,7 +133,7 @@ end
 
 local function testCondenseRejectsShortText()
     Behavior.Reset()
-    H.assertNil(Behavior.Condense("短短短短"), "少于 30 个字符不值得压缩")
+    H.assertNil(Behavior.Condense("短短短短"), "少于 12 个字符不值得压缩")
 end
 
 local function testCondenseChineseRepetition()
@@ -169,21 +169,61 @@ local function testCondenseCountsUnitsNotBytes()
     H.assertEqual(result.count, 15, "次数应按重复单元的个数算，而不是字节数")
 end
 
+local function testCondenseShortUnitSpam()
+    Behavior.Reset()
+    -- 真实案例（交易频道刷屏）：3 组「[召唤大地公主]」共 24 个字符，
+    -- 旧的 30 字符门槛把它整条挡在门外，这里锁住该回归。
+    local result = Behavior.Condense(repeatText("[召唤大地公主]", 3))
+    H.assertNotNil(result, "24 个字符的短单元刷屏应被压缩")
+    H.assertEqual(result.head, "[召唤大地公主]", "重复单元应是「[召唤大地公主]」")
+    H.assertEqual(result.count, 3, "重复次数应是 3")
+    H.assertEqual(result.tail, "", "没有尾部")
+end
+
+local function testCondenseAbsorbsPartialTail()
+    Behavior.Reset()
+    -- 常见形态：分隔符只写在组与组之间（末组后面没有）。尾组
+    -- 「召唤大地公主」是单元「召唤大地公主！」的前缀，应并进次数，
+    -- 否则摘要末尾会原样多出一整份重复文本。
+    local result = Behavior.Condense(repeatText("召唤大地公主！", 2) .. "召唤大地公主")
+    H.assertNotNil(result, "分隔符形态的整段重复应被压缩")
+    H.assertEqual(result.head, "召唤大地公主！", "重复单元应带上分隔符")
+    H.assertEqual(result.count, 3, "不完整的尾组是单元前缀，应并入次数")
+    H.assertEqual(result.tail, "", "并入后没有尾部")
+end
+
+local function testCondenseAbsorbsTruncatedTail()
+    Behavior.Reset()
+    -- 末组被聊天长度截断的形态：尾组「[召唤大」恰是单元的前缀，
+    -- 按多出一组计入（末组不完整），不能把截断原文留在摘要末尾。
+    -- 与之相对，非前缀尾组（abcabc……XY 的 XY）仍原样保留，
+    -- 由 testCondenseKeepsTail 锁住。
+    local result = Behavior.Condense("[召唤大地公主][召唤大地公主][召唤大")
+    H.assertNotNil(result, "末组被截断的整段重复应被压缩")
+    H.assertEqual(result.head, "[召唤大地公主]", "重复单元应是「[召唤大地公主]」")
+    H.assertEqual(result.count, 3, "截断的尾组按多出一组计入")
+    H.assertEqual(result.tail, "", "并入后没有尾部")
+end
+
 local function testCondenseLongFillerUnit()
     Behavior.Reset()
-    -- 真实案例（综合频道招募刷屏）：重复单元 = 短语 + 18 个波浪线，共 25 个字符。
+    -- 真实案例（综合频道招募刷屏）：重复单元 = 短语 + 18 个波浪线。
     -- 周期超过旧的 CONDENSE_MAX_PERIOD=16 时整条不精简，这里锁住该回归。
+    -- 结尾的「塑造者之台来个N~」是单元前缀，应并进次数而不是留在尾部。
     local unit = "塑造者之台来个N" .. string.rep("~", 18)
     local result = Behavior.Condense(repeatText(unit, 6) .. "塑造者之台来个N~")
     H.assertNotNil(result, "「短语 + 长填充符」的整段重复应被压缩")
     H.assertEqual(result.head, unit, "重复单元应是「塑造者之台来个N + 波浪线」")
-    H.assertEqual(result.count, 6, "重复次数应是 6")
-    H.assertEqual(result.tail, "塑造者之台来个N~", "不完整的尾组应原样保留")
+    H.assertEqual(result.count, 7, "不完整的尾组应并入次数，共 7")
+    H.assertEqual(result.tail, "", "并入后没有尾部")
 end
 
 testCondenseRejectsShortText()
 testCondenseChineseRepetition()
+testCondenseShortUnitSpam()
 testCondenseKeepsTail()
+testCondenseAbsorbsPartialTail()
+testCondenseAbsorbsTruncatedTail()
 testCondenseRejectsNonRepeatingText()
 testCondenseCountsUnitsNotBytes()
 testCondenseLongFillerUnit()

@@ -425,6 +425,16 @@ local function testCondenseRewritesRepeatingText()
     end
 end
 
+local function testCondenseShortTradeSpam()
+    -- 真实案例（交易频道刷屏）：3 组「[召唤大地公主]」共 24 个字符，
+    -- 低于旧的 30 字符门槛而漏过；字节收益检查应放行这次改写。
+    local out = T.BuildTransformedArgs("general", condenseArgs(string.rep("[召唤大地公主]", 3)), true)
+    H.assertNotNil(out, "短单元刷屏应被改写")
+    if out then
+        H.assertEqual(out[1], "[精简] [召唤大地公主] ×3", "改写后的文本应带前缀与次数")
+    end
+end
+
 local function testCondenseKeepsArgumentPositions()
     local args = condenseArgs(string.rep("刷屏", 15))
     local out = T.BuildTransformedArgs("say", args, true)
@@ -465,6 +475,7 @@ end
 
 testCondenseDisabledReturnsNil()
 testCondenseRewritesRepeatingText()
+testCondenseShortTradeSpam()
 testCondenseKeepsArgumentPositions()
 testCondenseSkipsWhisper()
 testCondenseSkipsPrivate()
