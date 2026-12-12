@@ -21,3 +21,7 @@ desktop.ini
 *.log
 *.tmp
 *.bak
+
+# 语料文件：内容是真实聊天记录（个人信息），绝不提交进版本库
+corpus*.lua
+replay-*.txt

@@ -2,7 +2,8 @@
 -- 写成独立的 Lua 数据文件（`return { ... }` 形式的记录数组）。
 --
 -- 本文件跑在本机解释器里（不是游戏环境），用法：
---   lua5.1.exe tests/export_corpus.lua "WTF\Account\<账号>\SavedVariables\ChatWarden.lua" -o corpus.lua
+--   lua5.1.exe tests/export_corpus.lua "WTF\Account\<账号>\SavedVariables\ChatWarden.lua"
+-- 不带 -o 时默认导出到 tests/corpus.lua（约定的语料存放位置，已被 .gitignore 挡住）。
 --
 -- 存档由客户端在登出 //reload 时写入；导出前先在游戏里开「记录原始聊天语料」并
 -- 攒够消息，然后正常退出（或 /reload）让客户端落盘。
@@ -96,7 +97,7 @@ end
 -- 命令行入口：被测试文件 loadfile 时 arg[1] 为空，直接跳过
 if arg and arg[1] then
     local input = arg[1]
-    local output = "corpus.lua"
+    local output = "tests/corpus.lua"
     if arg[2] == "-o" and arg[3] then
         output = arg[3]
     end

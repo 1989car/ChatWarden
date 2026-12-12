@@ -337,4 +337,61 @@ end
 testExportRoundTrip()
 testExportRejectsMissingBuffer()
 
+-- ---------- 语料重放（tests/replay_corpus.lua） ----------
+
+local function testReplayCorpus()
+    local replayer = H.loadModule("tests/replay_corpus.lua")
+    -- 三条记录：唯一放行、关键词拦截（重放应复现）、记录为精简改写
+    --（重放环境是默认档、condenseEnabled=false，应重放成放行——判一次不一致计数）
+    local corpus = {
+        { time = 1000, event = "CHAT_MSG_SAY",
+          args = { [1] = "平常的一句", [2] = "张三", [11] = 1, [12] = "Player-1-AAAA" },
+          verdict = "pass" },
+        { time = 1010, event = "CHAT_MSG_SAY",
+          args = { [1] = "代练速来", [2] = "李四", [11] = 2, [12] = "Player-1-BBBB" },
+          verdict = "block", reason = "关键词:代练" },
+        { time = 1020, event = "CHAT_MSG_SAY",
+          args = { [1] = string.rep("刷屏", 15), [2] = "王五", [11] = 3, [12] = "Player-1-CCCC" },
+          verdict = "rewrite", text = "[精简] 刷屏 ×15" },
+    }
+
+    local result = replayer.Replay(corpus)
+    H.assertEqual(result.total, 3, "重放应处理全部记录")
+    H.assertEqual(result.counts.block, 1, "关键词消息重放后仍应拦截")
+    H.assertEqual(result.counts.pass, 2, "默认档没有精简，改写记录与普通消息都应放行")
+    H.assertEqual(result.reasons.keyword, 1, "拦截原因应归入 keyword")
+
+    H.assertEqual(result.verdicts[1].replay, "pass", "唯一文本应重放为放行")
+    H.assertEqual(result.verdicts[2].replay, "block", "关键词消息应重放为拦截")
+    H.assertContains(result.verdicts[2].reason or "", "代练", "重放拦截应带原因")
+    H.assertEqual(result.verdicts[3].replay, "pass", "精简关闭时改写记录应重放为放行")
+
+    -- 判定一致计数：1、2 两条一致，第 3 条因重放环境无精简而不一致
+    H.assertEqual(result.matches, 2, "一致计数应按 verdict 逐条比对")
+
+    -- restricted 记录重放不出受限路径：没有发送者，管线跳过、按放行计入
+    local restrictedResult = replayer.Replay({
+        { time = 1000, event = "CHAT_MSG_CHANNEL", restricted = true,
+          args = { [1] = "广告", [9] = "交易", [11] = 7 },
+          verdict = "pass" },
+    })
+    H.assertEqual(restrictedResult.verdicts[1].replay, "pass", "受限记录按无发送者放行")
+    H.assertEqual(restrictedResult.matches, 1, "受限记录的放行判定应与记录一致")
+
+    -- 报告格式：汇总行 + 逐条明细
+    local report = replayer.FormatReport(result)
+    H.assertContains(report, "共 3 条", "报告应带汇总行")
+    H.assertContains(report, "[2] 重放=block(关键词:代练) 记录=block(关键词:代练)",
+        "明细行应同时给出重放判定与记录判定")
+
+    -- opts.condenseEnabled=true 时，精简改写记录应复现 rewrite
+    local condensed = replayer.Replay(corpus, { condenseEnabled = true })
+    H.assertEqual(condensed.counts.rewrite, 1, "重放开精简后改写记录应复现")
+    H.assertEqual(condensed.verdicts[3].replay, "rewrite", "第 3 条应重放为精简改写")
+    H.assertEqual(condensed.verdicts[3].text, "[精简] 刷屏 ×15", "改写文本应与记录一致")
+    H.assertEqual(condensed.matches, 3, "设置对齐后三条应全部一致")
+end
+
+testReplayCorpus()
+
 print("PASS: test_rawlog")

@@ -32,12 +32,21 @@ lua5.1 tests/run.lua
 3. 用本机 Lua 把缓冲抽成独立语料文件：
 
    ```bash
-   lua5.1 tests/export_corpus.lua "WTF/Account/<账号>/SavedVariables/ChatWarden.lua" -o corpus.lua
+   lua5.1 tests/export_corpus.lua "WTF/Account/<账号>/SavedVariables/ChatWarden.lua"
    ```
 
-   产物是 `return { ... }` 形式的记录数组（字段说明见 `API/RawLog.lua` 顶部注释），测试里 `dofile` 后即可逐条重放回过滤管线，对比规则改动前后的判定差异。
+   产物是 `return { ... }` 形式的记录数组（字段说明见 `API/RawLog.lua` 顶部注释）。**语料统一放在 `tests/corpus.lua`**（不带 `-o` 时的默认位置，约定：真实语料一律放 `tests/` 目录）。**语料内容是真实聊天记录（个人信息），`.gitignore` 已挡住 `corpus*.lua`，不要提交、也不要把它发给无关的人。**
 
-边界：机密值消息（过图聊天锁定期间）不可读，不入缓冲，机密值字段也绝不进存档；语料只覆盖插件已注册的 14 个聊天事件，且只在插件总开关开启期间捕获。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空缓冲。导出脚本同时被 `tests/test_rawlog.lua` 以往返方式覆盖：构造模拟存档 → `Export` → `dofile` 载回逐字段断言。
+4. 重放语料，看当前代码怎么判每条消息：
+
+   ```bash
+   lua5.1 tests/replay_corpus.lua tests/corpus.lua                     # 汇总 + 逐条明细打到屏幕
+   lua5.1 tests/replay_corpus.lua tests/corpus.lua > after.txt         # 改规则后重跑一次，diff 两次输出
+   ```
+
+   输出每行是一条消息在「现在这段代码」下的判定（拦截 / 精简改写 / 放行与原因）加上语料里当时的判定，`与当时判定一致 N` 是天然的回归指标。重放口径：时钟走语料的 `time` 字段（重复窗口 / 最小间隔 / 评分衰减按捕获时间线重演），评分与名单从空白档开始；好友 / 公会 / 队伍豁免一律按「不豁免」处理，当时因豁免放行的消息重放后可能被拦；带 `restricted` 标记的记录（捕获时发送者不可读）重放不出受限路径，按无发送者消息跳过；捕获那次的**历史评分分值不在语料里**，重放从零开始——当时靠历史分拦截的消息重放时会放行，这类不一致是口径差异而非回归。语料没记捕获时的设置快照，拿精简类记录对比时可用 `Replay(records, { condenseEnabled = true })` 对齐（命令行重放固定用存档默认档）。
+
+边界：机密值消息（过图聊天锁定期间）不可读，不入缓冲，机密值字段也绝不进存档；语料只覆盖插件已注册的 14 个聊天事件，且只在插件总开关开启期间捕获。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空缓冲。导出与重放都被 `tests/test_rawlog.lua` 覆盖：导出走往返断言（构造模拟存档 → `Export` → `dofile` 载回逐字段断言），重放走合成语料断言（关键词记录复现拦截、`condenseEnabled` 对齐后改写记录复现、受限记录按无发送者跳过）。
 
 ## 静态检查
 

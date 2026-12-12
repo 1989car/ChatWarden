@@ -233,9 +233,10 @@
 | 13.2 | 勾选「记录原始聊天语料」，让陌生人再发几条（含一条会被拦的关键词消息） | `/cwz rawlog` 显示 `语料记录：true，已存 N/1000 条`，N 与消息数一致；同一条消息开两个聊天窗同看也只计一条 | |
 | 13.3 | `/reload` 后再查 `/cwz rawlog` | 条数保留（缓冲已随存档落盘并重新载入） | |
 | 13.4 | 退出客户端，打开 `SavedVariables\ChatWarden.lua` | `rawLog` 数组里有记录，每条含 `time`、`event`、`args`（14 槽位快照）与 `verdict`；被拦那条带 `reason`；全程没有出现任何不可读占位 | |
-| 13.5 | 本机执行 `lua5.1 tests/export_corpus.lua "<存档路径>\ChatWarden.lua" -o corpus.lua` | 输出「已导出 N 条语料到 corpus.lua」；打开文件确认是 `return { ... }` 形式、中文原文完整 | |
+| 13.5 | 本机执行 `lua5.1 tests/export_corpus.lua "<存档路径>\ChatWarden.lua"` | 默认导出到 `tests/corpus.lua`；输出「已导出 N 条语料到 tests/corpus.lua」；打开文件确认是 `return { ... }` 形式、中文原文完整 | |
 | 13.6 | `/cwz rawlog clear` 后再查状态 | 显示 `已存 0/1000 条`；开关保持开 | |
 | 13.7 | 关闭「记录原始聊天语料」开关后再发消息 | `/cwz rawlog` 条数不再增长 | |
+| 13.8 | 本机执行 `lua5.1 tests/replay_corpus.lua tests/corpus.lua` | 输出汇总行（共 N 条、拦截 / 精简改写 / 放行分布、`与当时判定一致 M`）与逐条明细；对同一段代码重跑两次输出完全相同；不一致项应全部能按重放口径解释（历史评分分值、豁免状态、受限记录、精简开关），不应出现原因不明的判定漂移 | |
 
 ## 已知只能在真机确认的风险
 

@@ -80,10 +80,17 @@
 - 语料在存档里不会自动变成独立文件，用本机 Lua 导出（记下你账号的 WTF 路径）：
 
   ```bash
-  lua5.1 tests/export_corpus.lua "WTF/Account/<账号>/SavedVariables/ChatWarden.lua" -o corpus.lua
+  lua5.1 tests/export_corpus.lua "WTF/Account/<账号>/SavedVariables/ChatWarden.lua"
   ```
 
-  产物是 `return { ... }` 形式的记录数组，测试里 `dofile` 即可重放；字段说明见 `API/RawLog.lua` 顶部注释。
+  产物是 `return { ... }` 形式的记录数组，测试里 `dofile` 即可重放；字段说明见 `API/RawLog.lua` 顶部注释。**语料统一放在 `tests/corpus.lua`**（不带 `-o` 时的默认位置）；内容是真实聊天记录（个人信息），已被 `.gitignore` 挡住，不要提交。
+- 重放语料看当前代码的判定，改规则前后各跑一次、diff 输出就是判定级回归：
+
+  ```bash
+  lua5.1 tests/replay_corpus.lua tests/corpus.lua > replay-after.txt
+  ```
+
+  重放口径与不一致的解读见 [开发与测试](docs/development.md) 的「原始聊天语料导出」。
 - 边界：机密值消息（过图聊天锁定期间）不可读，不入语料；插件总开关关闭期间过滤器未注册，也不捕获；语料只覆盖插件已注册的 14 个聊天事件。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空缓冲。
 
 ### 设置菜单
@@ -180,7 +187,8 @@ New-Item -ItemType Junction `
 ```bash
 lua5.1 tests/run.lua                                  # 离线回归
 luac5.1 -p ChatWarden.lua API/*.lua Core/*.lua tests/*.lua   # 语法检查
-lua5.1 tests/export_corpus.lua "<存档>\ChatWarden.lua" -o corpus.lua   # 从存档导出测试语料
+lua5.1 tests/export_corpus.lua "<存档>\ChatWarden.lua" -o tests/corpus.lua   # 从存档导出测试语料（默认即 tests/corpus.lua）
+lua5.1 tests/replay_corpus.lua tests/corpus.lua             # 语料重放：当前代码的逐条判定
 ```
 
 `Core/` 是纯逻辑层（不调用任何游戏 API，时间戳由调用方传入），`API/` 是唯一接触游戏 API 的适配层；改动逻辑层后先补 `tests/` 断言再跑离线回归。
