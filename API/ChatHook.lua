@@ -465,9 +465,12 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
     else
         -- 精简改写：BuildTransformedArgs 只看文本（arg1），对机密值的其余参数
         -- 原样回传，不做任何加工——客户端自己会处理它们。
-        args = buildTransformedArgs(kind,
-            { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
-            settings.condenseEnabled)
+        -- 开关与频道检查在前：不做精简就不组装参数表。
+        if settings.condenseEnabled and ns.Policy.CanCondense(kind) then
+            args = buildTransformedArgs(kind,
+                { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
+                settings.condenseEnabled)
+        end
     end
     storeOutcome(key, discard, args)
     if record then
@@ -542,11 +545,16 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     ns.Behavior.MarkAccepted(behaviorNow, pid)
 
     -- 显示层改写：默认关闭；开启时把整段重复的内容压成一行摘要。
+    -- 开关与频道检查放在最前：关闭或频道不可精简时，不组装 14 参数表——
+    -- 放行路径每条消息都走这里，白建一张表就是白白制造垃圾。
     -- 回传 14 个参数（改写后的文本 + arg2..arg14），数量必须与原消息一致，
     -- 否则 arg13 / arg14 会丢失（战网密语玩家链接会退化成纯文本）。
-    local transformed = buildTransformedArgs(kind,
-        { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
-        settings.condenseEnabled)
+    local transformed = nil
+    if settings.condenseEnabled and ns.Policy.CanCondense(kind) then
+        transformed = buildTransformedArgs(kind,
+            { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
+            settings.condenseEnabled)
+    end
     if transformed then
         return false, transformed, nil
     end
