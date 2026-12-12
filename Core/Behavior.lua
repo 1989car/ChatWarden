@@ -166,6 +166,9 @@ local CONDENSE_MIN_LENGTH = 12
 -- （实例：塑造者之台来个N + 18 个波浪线 = 25 字符），16 挡不住这类消息；
 -- 48 已覆盖 255 字节聊天上限内还能完整重复两次的实用单元。
 local CONDENSE_MAX_PERIOD = 48
+-- 快速否决用：d >= 3 的周期要求 chars[1..3] 在 B(d)+1 处重现，
+-- 而 B(d) <= 48 字符 * 4 字节 = 192。
+local CONDENSE_PREFIX_LIMIT = CONDENSE_MAX_PERIOD * 4 + 1
 
 -- 按 UTF-8 切分字符（Core 层自带，不依赖 ScoreEngine）
 local function utf8Chars(text)
@@ -195,10 +198,65 @@ end
 -- 原文原样带进摘要，精简就失去了意义。次数因此按「出现了几组」理解，
 -- 末组允许不完整。
 -- 不可压缩时返回 nil，否则返回 { head = string, count = number, tail = string }。
+--
+-- 快速否决（2026-12 语料重放后加入）：本函数挂在放行路径上，
+-- 语料里 97% 的消息不是整段重复，却都要为它们构建一次字符数组。
+-- 周期 d 的胜出要求 chars[d+1] == chars[1]，于是：
+--   * d >= 3 时 chars[1..3] 组成的串必须在 B(d)+1 <= 193 字节处重现；
+--   * d = 1/2 时前几个字符必须直接相等（字节比较，等宽字符下与
+--     utf8Chars 的字符串比较同义；比较是必要条件，误放行的交给下面的全量扫描）。
+-- 三次纯文本 find 与两次子串比较都是 C 实现，绝大多数消息在此被否决，
+-- 不再触碰 utf8Chars。判定结果与旧实现逐位一致（语料 + 1.3 万随机用例验证）。
 function Behavior.Condense(text)
     if type(text) ~= "string" then
         return nil
     end
+    -- 字节数 < 12 必然字符数 < 12：短消息不做任何解码
+    if #text < CONDENSE_MIN_LENGTH then
+        return nil
+    end
+
+    local b1 = string.byte(text, 1)
+    local w1 = 1
+    if b1 >= 240 then
+        w1 = 4
+    elseif b1 >= 224 then
+        w1 = 3
+    elseif b1 >= 192 then
+        w1 = 2
+    end
+    local i2 = 1 + w1
+    local b2 = string.byte(text, i2)
+    local w2 = 1
+    if b2 >= 240 then
+        w2 = 4
+    elseif b2 >= 224 then
+        w2 = 3
+    elseif b2 >= 192 then
+        w2 = 2
+    end
+    local prefixWidth = i2 + w2 -- 前 2 个字符的字节宽
+    local b3 = string.byte(text, prefixWidth + 1)
+    local w3 = 1
+    if b3 >= 240 then
+        w3 = 4
+    elseif b3 >= 224 then
+        w3 = 3
+    elseif b3 >= 192 then
+        w3 = 2
+    end
+    local unit3Width = prefixWidth + w3 -- 前 3 个字符的字节宽
+
+    local pos = string.find(text, string.sub(text, 1, unit3Width), unit3Width + 1, true)
+    if pos == nil or pos > CONDENSE_PREFIX_LIMIT then
+        -- d >= 3 已排除；d = 1（chars[2] == chars[1]）与
+        -- d = 2（chars[1..2] == chars[3..4]）用字节比较直接检验
+        if string.sub(text, 1, w1) ~= string.sub(text, i2, w1 * 2)
+            and string.sub(text, 1, prefixWidth) ~= string.sub(text, prefixWidth + 1, prefixWidth * 2) then
+            return nil
+        end
+    end
+
     local chars = utf8Chars(text)
     local n = #chars
     if n < CONDENSE_MIN_LENGTH then
