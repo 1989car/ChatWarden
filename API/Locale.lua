@@ -32,7 +32,7 @@ L.TOGGLE_RAWLOG_TOOLTIP = "调试用：把最近的聊天消息（原始载荷�
 L.SLIDER_THRESHOLD = "屏蔽阈值"
 L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"
 L.SLIDER_HALF_LIFE = "半衰期（分钟）"
-L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半。越小恢复越快。"
+L.SLIDER_HALF_LIFE_TOOLTIP = "分值每隔这段时间减半，越小恢复越快。滑块分段步进：1 小时内每格 1 分钟，1–24 小时每格 1 小时，更久每格 1 天（上限 14 天）。"
 L.SLIDER_LOG_LIMIT = "过滤记录条数上限"
 L.SLIDER_LOG_LIMIT_TOOLTIP = "过滤信息 tab 与存档中最多保留多少条记录。"
 L.SLIDER_MIN_INTERVAL = "同玩家最小间隔"
@@ -41,6 +41,10 @@ L.SLIDER_MIN_INTERVAL_TOOLTIP = "同一玩家两次发言的最小间隔秒数�
 -- 滑块右侧显示的当前数值
 L.SLIDER_VALUE_THRESHOLD = "%d 分"
 L.SLIDER_VALUE_HALF_LIFE = "%d 分钟"
+-- 半衰期达到整小时时改用小时显示（再往上以天显示，「4320 分钟」这类数值读不动）
+L.SLIDER_VALUE_HALF_LIFE_HOURS = "%d 小时"
+-- 24 小时及以上以天显示（与滑块的「按天调节」一致）
+L.SLIDER_VALUE_HALF_LIFE_DAYS = "%d 天"
 L.SLIDER_VALUE_LOG_LIMIT = "%d 条"
 L.SLIDER_VALUE_MIN_INTERVAL = "%d 秒"
 

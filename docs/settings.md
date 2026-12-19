@@ -18,7 +18,7 @@
 | 精简重复内容 | `condenseEnabled` | 关 | 开启后把整段重复的发言压缩成一行摘要显示（如 `[精简] 刷屏 ×15`）。只影响公共频道与喊话，密语与私密频道不压缩。只处理整段重复：至少 12 个字符、重复单元最长 48 个字符；末组不完整但与重复单元前缀一致（分隔符只写在组与组之间、末组被截断）时按多出一组并入次数。压缩后不比原文短就不改写。过图读图期间收到的消息受客户端机密值保护（聊天锁定）：整条不可读时无法精简，发送者名字不可读但正文可读时仍会精简（受限身份路径） | `API/ChatHook.lua` 的 `BuildTransformedArgs` 与受限身份路径，`Core/Behavior.lua` 的 `Condense` |
 | 记录原始聊天语料 | `rawLogEnabled` | 关 | 调试用。开启后把每条消息的原始载荷（14 个事件参数的逐字段快照，机密值字段留空）与当时的判定结果（拦截 / 精简改写 / 放行及原因）存进存档的环形缓冲 `rawLog`，最多 1000 条，登出或 `/reload` 时随存档写入 `SavedVariables\ChatWarden.lua`。用仓库里的 `tests/export_corpus.lua` 可把缓冲导出成离线测试语料（见 [development.md](development.md)）。`/cwz rawlog` 查看状态，`/cwz rawlog clear` 清空 | `API/RawLog.lua` 的 `Begin`/`Complete`，`API/ChatHook.lua` 的捕获接线 |
 | 屏蔽阈值 | `threshold` | 20 | 分值达到该值时拦截该消息并进入屏蔽状态，范围 5–50 | `Core/ScoreEngine.lua` 的 `Evaluate` |
-| 半衰期（分钟） | `halfLifeMinutes` | 30 | 分值每隔这么久减半，范围 1–60，越小恢复越快 | `Core/ScoreEngine.lua` 的 `DecayedScore` |
+| 半衰期（分钟） | `halfLifeMinutes` | 30 | 分值每隔这么久减半，范围 1 分钟–14 天（20160 分钟），越小恢复越快。滑块分段步进：1 小时内每格 1 分钟，1–24 小时每格 1 小时，更久每格 1 天；存储值始终是分钟数，非档位的历史值在下次拖动时吸附到最近档位。整小时数在滑块与 `/cwz status` 里以「X 小时」显示，24 小时及以上以「X 天」显示 | `Core/ScoreEngine.lua` 的 `DecayedScore`，`API/SettingsPanel.lua` 的 `FormatHalfLifeText` 与档位映射 |
 | 过滤记录条数上限 | `logLimit` | 200 | 过滤 tab 与存档 `filteredLog` 最多保留的条数，范围 50–500 | `API/FilteredTab.lua` 的 `Write` |
 | 同玩家最小间隔 | `minIntervalSamePlayer` | 3 | 同一玩家两次发言的最小间隔秒数，范围 0–60，0 表示关闭。被拦下的发言不刷新计时，所以持续刷屏的人必须真的等一会儿 | `Core/Behavior.lua` 的 `CheckInterval`/`MarkAccepted` |
 | 小地图按钮位置 | `minimapAngle` | 210 | 按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。设置面板里没有对应控件，由拖动写入 | `API/MinimapButton.lua` |

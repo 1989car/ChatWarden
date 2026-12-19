@@ -154,10 +154,10 @@ local function printStatus()
     local db = ns.Storage.GetDB()
     ns.Storage.EnsureDefaults(db)
     local settings = db.settings
-    printToPlayer(string.format("启用=%s 关键词=%s 评分=%s 过滤tab=%s 阈值=%d 半衰期=%d分钟",
+    printToPlayer(string.format("启用=%s 关键词=%s 评分=%s 过滤tab=%s 阈值=%d 半衰期=%s",
         tostring(settings.enabled), tostring(settings.keywordEnabled),
         tostring(settings.scoreEnabled), tostring(settings.filteredTabEnabled),
-        settings.threshold, settings.halfLifeMinutes))
+        settings.threshold, ns.SettingsPanel.FormatHalfLifeText(settings.halfLifeMinutes)))
     -- 机密值计数：过图读图等受限状态收到的消息客户端不给内容，插件只能放行。
     -- 这两个数字用来解释「刚才那几条刷屏为什么没被拦/没被精简」。
     if ns.ChatHook.SecretStats then

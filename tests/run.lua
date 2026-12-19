@@ -21,6 +21,7 @@ local TEST_FILES = {
     "tests.test_filterlog",
     "tests.test_scorestore",
     "tests.test_filteredinfo",
+    "tests.test_settingspanel",
     "tests.test_minimapbutton",
 }
 

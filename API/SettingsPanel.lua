@@ -92,11 +92,76 @@ local function sliderValueFormatter(format)
     end
 end
 
-local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxValue, step, default, formatValue)
+-- 半衰期的统一显示：整小时以小时计（7200 → 「120 小时」），其余分钟（30 → 「30 分钟」），
+-- 整天以天计（1440 → 「1 天」）。滑块与 /cwz status 共用这一份，量程上限 14 天。
+function SettingsPanel.FormatHalfLifeText(value)
+    local minutes = math.floor((tonumber(value) or 0) + 0.5)
+    if minutes >= 1440 and minutes % 1440 == 0 then
+        return string.format(L.SLIDER_VALUE_HALF_LIFE_DAYS, minutes / 1440)
+    end
+    if minutes >= 60 and minutes % 60 == 0 then
+        return string.format(L.SLIDER_VALUE_HALF_LIFE_HOURS, minutes / 60)
+    end
+    return string.format(L.SLIDER_VALUE_HALF_LIFE, minutes)
+end
+
+-- ---------- 半衰期滑块的非均匀档位 ----------
+-- 原生滑块只支持均匀步进，这里走「档位」映射：底层滑块范围 1..#HALF_LIFE_STOPS、
+-- 步进 1（模板 obeyStepOnDrag=true，拖动自动吸附档位），GetValue/SetValue 在
+-- 档位号与真实分钟数之间转换。调节节奏：1 小时内每档 1 分钟，
+-- 1–24 小时每档 1 小时，再往上每档 1 天（上限 14 天 = 20160 分钟）。
+local HALF_LIFE_STOPS = {}
+for minutes = 1, 60 do
+    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = minutes
+end
+for hours = 2, 24 do
+    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = hours * 60
+end
+for days = 2, 14 do
+    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = days * 1440
+end
+
+-- 存储的分钟数 → 滑块档位号。取最近档位；同为最近时取较大一档（四舍五入口径）。
+-- 旧档位之外的历史存档值（如 90 分钟）会在下次拖动时吸附到最近档位。
+function SettingsPanel.HalfLifeMinutesToPosition(minutes)
+    minutes = math.floor((tonumber(minutes) or 0) + 0.5)
+    local best = 1
+    for index = 1, #HALF_LIFE_STOPS do
+        if math.abs(HALF_LIFE_STOPS[index] - minutes) <= math.abs(HALF_LIFE_STOPS[best] - minutes) then
+            best = index
+        end
+    end
+    return best
+end
+
+-- 滑块档位号 → 存储的分钟数。拖动可能给出小数，先取整再夹回范围。
+function SettingsPanel.HalfLifePositionToMinutes(position)
+    local index = math.floor((tonumber(position) or 1) + 0.5)
+    if index < 1 then
+        index = 1
+    elseif index > #HALF_LIFE_STOPS then
+        index = #HALF_LIFE_STOPS
+    end
+    return HALF_LIFE_STOPS[index]
+end
+
+-- formatValue：滑块右侧的数值格式化（收滑块原始值）。
+-- toStorage / fromStorage：可选的存储转换钩子，滑块值 → 存档值 / 存档值 → 滑块值
+-- （半衰期的档位映射用）。staticLabels：两端的静态标签（Label 枚举 4 = Min、5 = Max，
+-- 不注册就不显示）。
+local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxValue, step, default,
+        formatValue, toStorage, fromStorage, staticLabels)
     local function GetValue()
-        return db().settings[key]
+        local stored = db().settings[key]
+        if fromStorage then
+            return fromStorage(stored)
+        end
+        return stored
     end
     local function SetValue(newValue)
+        if toStorage then
+            newValue = toStorage(newValue)
+        end
         db().settings[key] = newValue
     end
     local options = Settings.CreateSliderOptions(minValue, maxValue, step)
@@ -104,6 +169,11 @@ local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxVal
         -- 不设 formatter 时原生滑块右侧什么都不显示：
         -- MinimalSliderWithSteppersMixin:FormatValue 在没有 formatters 时直接返回。
         options:SetLabelFormatter(SLIDER_LABEL_RIGHT, formatValue)
+    end
+    if staticLabels then
+        for labelType, text in pairs(staticLabels) do
+            options:SetLabelFormatter(labelType, text)
+        end
     end
     local setting = Settings.RegisterProxySetting(categoryTbl, "CHATWARDEN_" .. key,
         Settings.VarType.Number, label, default, GetValue, SetValue)
@@ -654,8 +724,16 @@ function SettingsPanel.Register()
 
     registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
-    registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP, 1, 60, 1, 30,
-        sliderValueFormatter(L.SLIDER_VALUE_HALF_LIFE))
+    -- 半衰期：底层滑块走档位号（1..85），存储值始终是分钟数。
+    -- 两端静态标签 Label.Min/Max = 4/5；右值 formatter 把档位换算回分钟再格式化。
+    registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP,
+        1, #HALF_LIFE_STOPS, 1, SettingsPanel.HalfLifeMinutesToPosition(30),
+        function(position)
+            return SettingsPanel.FormatHalfLifeText(SettingsPanel.HalfLifePositionToMinutes(position))
+        end,
+        SettingsPanel.HalfLifePositionToMinutes,
+        SettingsPanel.HalfLifeMinutesToPosition,
+        { [4] = "1 分钟", [5] = "14 天" })
     registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200,
         sliderValueFormatter(L.SLIDER_VALUE_LOG_LIMIT))
     registerSlider(category, "minIntervalSamePlayer", L.SLIDER_MIN_INTERVAL, L.SLIDER_MIN_INTERVAL_TOOLTIP,
@@ -928,3 +1006,5 @@ function SettingsPanel.RebuildLists()
     rebuildBlacklist(current)
     rebuildWhitelist(current)
 end
+
+return SettingsPanel
