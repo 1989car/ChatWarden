@@ -21,7 +21,7 @@ lua5.1 tests/run.lua
 
 期望输出 `PASS: <N> 项断言全部通过`，退出码 0；失败时逐条打印 `FAIL` 并返回非 0 退出码。
 
-测试只覆盖能脱游戏运行的部分：`Core/` 七个模块（名单条目增删在 `tests/test_listeditor.lua`），加上 `API/ChatHook.lua`（`DedupeKey` 等真机接口直接测；`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision` 等纯逻辑收敛在 `ChatHook._test` 测试面上，还有一段 stub 游戏全局驱动 `Enable()` 注册回调的全路径集成）、`API/ChatPayload.lua`（`tests/test_chatpayload.lua`，离线走无 Ambiguate / 无 C_ChatInfo 的保守缺省路径）、`API/FilterLog.lua`（`tests/test_filterlog.lua`，回调分发与容错）、`API/RawLog.lua`（`tests/test_rawlog.lua`，语料缓冲、ChatHook 捕获接线与导出往返），以及 `API/ScoreStore.lua` 的 `GetVisibleList`。名单条目升级与旧评分迁移分别在 `tests/test_playerregistry.lua`（`UpgradeNameEntries`）与 `tests/test_storage.lua`（`MergeLegacyScores`）里测。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
+测试只覆盖能脱游戏运行的部分：`Core/` 七个模块（名单条目增删在 `tests/test_listeditor.lua`），加上 `API/ChatHook.lua`（`DedupeKey` 等真机接口直接测；`EvaluateKeywords`、`ResolvePlayerVerdict`、`BuildDecision` 等纯逻辑收敛在 `ChatHook._test` 测试面上，还有一段 stub 游戏全局驱动 `Enable()` 注册回调的全路径集成）、`API/ChatPayload.lua`（`tests/test_chatpayload.lua`，离线走无 Ambiguate / 无 C_ChatInfo 的保守缺省路径）、`API/FilterLog.lua`（`tests/test_filterlog.lua`，回调分发与容错）、`API/RawLog.lua`（`tests/test_rawlog.lua`，语料缓冲、ChatHook 捕获接线与导出往返）、`API/PipelineWatchdog.lua`（`tests/test_watchdog.lua`，`Evaluate` 阈值判定与 `_tick` 状态机用显式时钟 + `ns.ChatHook` 桩驱动），以及 `API/ScoreStore.lua` 的 `GetVisibleList`。名单条目升级与旧评分迁移分别在 `tests/test_playerregistry.lua`（`UpgradeNameEntries`）与 `tests/test_storage.lua`（`MergeLegacyScores`）里测。`tests/harness.lua` 提供 `assertEqual`、`assertTrue`、`assertFalse`、`assertNil`、`assertNotNil`、`assertContains` 等断言，`H.loadModule(path)` 以 `(ADDON_NAME, ns)` 作为参数加载插件文件，`H.loadModuleWithNS(path, ns)` 可注入依赖后加载 API 层文件。
 
 ## 原始聊天语料导出
 
@@ -134,6 +134,8 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 ### 机密值
 
 聊天锁定期间消息内容与玩家名都是机密值，直接参与字符串操作会报错。暴雪的过滤器包装层会先做 `canaccessvalue` 判断，不可访问时不调用我们的回调；`API/ChatHook.lua` 里仍保留自己的 `canaccessvalue` 前置检查，且用 `lineID` 以外可能为机密值的载荷（如 `guid`）前同样先判断。
+
+锁定**可能卡死不解除**（2026-12-19 真机实锤：换层后锁定持续到登出，4 个多小时里回调一次都没被调用、零报错，过滤静默失效——消息照常显示，用户只会觉得「怎么没拦」）。这种失联靠 `API/PipelineWatchdog.lua` 发现：监听帧记聊天事件心跳，`ChatHook.LastInvocationAt` 记回调心跳，事件在到而回调不来持续约 2 分钟即失联，锁定中提示 `/reload`、否则自动重注册。看门狗与过滤器同开同关（`SettingsPanel.SetEnabled` 是唯一启停入口），停用插件时回调不来属正常，看门狗必须休眠。
 
 ### 队伍与团队豁免用 GUID 判定
 

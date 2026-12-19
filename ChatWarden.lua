@@ -138,6 +138,11 @@ local function onAddonLoaded()
 
     if db.settings.enabled then
         ns.ChatHook.Enable()
+        -- 管线看门狗：过滤回调被客户端静默跳过（聊天锁定卡死）时给出提示。
+        -- 与过滤器同开同关：插件停用时回调不来是正常状态，看门狗必须休眠。
+        if ns.PipelineWatchdog then
+            ns.PipelineWatchdog.Start()
+        end
     end
 end
 
@@ -159,6 +164,17 @@ local function printStatus()
         local stats = ns.ChatHook.SecretStats()
         printToPlayer(string.format("机密值消息：整条不可读 %d 条，受限身份 %d 条",
             stats.lockedAll, stats.restrictedSender))
+    end
+    -- 管线健康：聊天锁定卡死或注册丢失时，过滤在静默失效，这里看得见
+    if ns.PipelineWatchdog then
+        local incidentInfo = ""
+        local wdStats = ns.PipelineWatchdog.GetStats()
+        if wdStats.incidents > 0 then
+            incidentInfo = string.format("（本次会话失联 %d 次，重注册 %d 次）",
+                wdStats.incidents, wdStats.reregisters)
+        end
+        printToPlayer(string.format(ns.Locale.SLASH_PIPELINE_STATUS_FMT,
+            ns.PipelineWatchdog.Describe()) .. incidentInfo)
     end
     -- 语料记录（调试）：状态里带上开关与缓冲占用量
     if ns.RawLog then

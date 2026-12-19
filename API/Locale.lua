@@ -119,6 +119,21 @@ L.SLASH_CHANGED_NOTICE_FMT = "ChatWarden 斜杠命令变更为 %s（原为 %s）
 -- 玩家键值升级为 GUID 后的一次性提示：旧的按名字存储的名单条目已丢弃
 L.MIGRATE_IDENTITY_NOTICE = "玩家标识已升级为 GUID：旧的名单条目（按名字存储）已清空，需要重新添加；评分记录已自动合并。"
 
+-- 管线看门狗（API/PipelineWatchdog.lua）：聊天事件在到、过滤回调不来的失联诊断。
+-- 已实锤的故障形态（2026-12-19）：换层后客户端聊天锁定不解除，暴雪包装层静默跳过
+-- 所有插件的过滤回调，消息照常显示但插件收不到——过滤、精简、评分全部失效。
+L.WATCHDOG_LOCKDOWN_FMT = "聊天管线被客户端锁定已 %d 秒（换层/过图后偶发不解除）：过滤、精简与评分全部暂停，输入 /reload 恢复。"
+L.WATCHDOG_LOCKDOWN_REMIND_FMT = "聊天管线仍被客户端锁定（已 %d 秒），过滤暂停中，/reload 可恢复。"
+L.WATCHDOG_REREGISTERED = "过滤器与聊天事件失联，已自动重新注册；若本提示反复出现，请 /reload。"
+L.WATCHDOG_ESCALATED = "过滤器重新注册后仍未恢复，建议 /reload 重建聊天管线。"
+L.WATCHDOG_RECOVERED = "聊天管线已恢复。"
+-- /cwz 状态里的管线一行：%s 是健康描述
+L.SLASH_PIPELINE_STATUS_FMT = "管线：%s"
+L.PIPELINE_OK = "正常"
+L.PIPELINE_LOCKDOWN_FMT = "客户端聊天锁定中（已 %d 秒）"
+L.PIPELINE_REREGISTERED = "失联（已自动重注册）"
+L.PIPELINE_ESCALATED = "失联（重注册无效，建议 /reload）"
+
 -- 斜杠命令 test 自检
 L.SELFCHECK_KEYWORD = "包含模式应命中「求代练」"
 L.SELFCHECK_POLICY_PRIVATE = "公会频道应归入私密类"

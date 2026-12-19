@@ -47,8 +47,15 @@ function SettingsPanel.SetEnabled(newValue)
     value.settings.enabled = newValue and true or false
     if value.settings.enabled then
         ns.ChatHook.Enable()
+        -- 看门狗与过滤器同开同关：插件停用时回调不来是正常状态
+        if ns.PipelineWatchdog then
+            ns.PipelineWatchdog.Start()
+        end
     else
         ns.ChatHook.Disable()
+        if ns.PipelineWatchdog then
+            ns.PipelineWatchdog.Stop()
+        end
     end
     if ns.MinimapButton then
         ns.MinimapButton.Refresh()

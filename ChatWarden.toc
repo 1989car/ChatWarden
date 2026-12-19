@@ -19,6 +19,7 @@ API\ChatPayload.lua
 API\FilterLog.lua
 API\RawLog.lua
 API\ChatHook.lua
+API\PipelineWatchdog.lua
 API\ScoreStore.lua
 API\FilteredTab.lua
 API\ContextMenu.lua

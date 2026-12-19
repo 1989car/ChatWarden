@@ -49,6 +49,15 @@ function ChatHook.SecretStats()
     return secretStats
 end
 
+-- 管线心跳：onChatEvent 每被客户端调用一次就刷新一次（单调时钟，GetTime 基准）。
+-- 聊天锁定期间暴雪包装层会跳过我们的回调（消息照常显示），这个时间戳就会落后于
+-- 事件流——API/PipelineWatchdog.lua 靠「事件在到、回调不来」的差值发现失联。
+local lastInvocation = 0
+
+function ChatHook.LastInvocationAt()
+    return lastInvocation
+end
+
 local RESTRICTED_SENDER_KEY = "restricted"
 
 -- 频道键的上一份结果：连续消息通常来自同一个事件和频道，记住即可。
@@ -562,6 +571,8 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
 end
 
 local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    -- 心跳先行：哪怕后面任何守卫提前放行，「回调被调用过」这个事实本身要记下。
+    lastInvocation = behaviorNow()
     local db = ns.Storage.GetDB()
     -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
     -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
@@ -662,8 +673,8 @@ function ChatHook.Disable()
 end
 
 -- 离线测试导出：仅供 tests/test_chathook.lua 使用，不属于插件接口。
--- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats，
--- ChannelNameFor 是本模块内部用的纯函数，导出只为测试。
+-- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats
+-- / LastInvocationAt（管线看门狗取心跳用），ChannelNameFor 是本模块内部用的纯函数。
 ChatHook._test = {
     BehaviorNow = behaviorNow,
     EvaluateKeywords = evaluateKeywords,
