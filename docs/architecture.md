@@ -43,9 +43,14 @@ tests/              离线断言
 ```text
 聊天事件 CHAT_MSG_*
    │
+   ├─ 副本机密暂停门（受限状态整条放行不计数入判定，ChatPayload.ChatRestrictionActive
+   │   聚合聊天锁定 / 沟通受限地图 / 首领战 / 挑战模式 / PvP 对局五类限制，
+   │   事件刷新 + 每秒懒刷新）→ 放行并累计 suspendedMessages
    ├─ 存档字段缺失（settings / scores 非表）？ → 放行
    ├─ 总开关关闭？ ─────────────────────────→ 放行
-   ├─ canaccessvalue 检查失败（聊天锁定）？ → 放行
+   ├─ canaccessvalue 检查失败（整条载荷不可读）？ → 放行（正文可读而名字不可读走受限身份路径）
+   ├─ 后续载荷字段逐个过 canaccessvalue（lineID / 频道基名 / zoneChannelID 不可读按缺失处理，
+   │   副本等沟通受限地图上字段可能单独是机密值，2026-12-20 修复点）
    ├─ ChatPayload.NormalizeSender（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
    ├─ 登记玩家（GUID / 完整名 / 短名写入 Core/PlayerRegistry 的登记表）
    ├─ 去重（lineID 优先）───────────────────→ 重复则放行

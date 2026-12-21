@@ -81,7 +81,9 @@ function FilteredTab.BuildSenderText(sender, guid)
 
     if guid and type(GetPlayerInfoByGUID) == "function" and RAID_CLASS_COLORS then
         local ok, _, englishClass = pcall(GetPlayerInfoByGUID, guid)
-        if ok and englishClass then
+        -- 职业英文键在身份受限状态下可能是机密值：拿它当表键会报错，
+        -- 读不了就保持无色（与「拿不到职业就不着色」的兜底一致）
+        if ok and englishClass and (not canaccessvalue or canaccessvalue(englishClass)) then
             local classColor = RAID_CLASS_COLORS[englishClass]
             if classColor and classColor.WrapTextInColorCode then
                 colored = classColor:WrapTextInColorCode(colored)

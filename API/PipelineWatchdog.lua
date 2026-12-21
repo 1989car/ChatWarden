@@ -175,13 +175,28 @@ local function onHeartbeat()
     lastEventSeen = behaviorNow()
 end
 
-local function onTick()
+-- 巡检一次。InChatMessagingLockdown() 在受限状态下（副本就是沟通受限地图）
+-- 可能返回机密值，对它做真值判断会报错（2026-12-20 副本战斗连报数百次的
+-- 头号疑点：30 秒一拍 × 锁定持续数小时，次数与 BugGrabber 计数吻合）；
+-- 读不了就按未锁定处理，交给重注册分支兜底。
+local function tickInner()
     local lockdown = false
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
         local ok, value = pcall(C_ChatInfo.InChatMessagingLockdown)
-        lockdown = ok and value and true or false
+        if ok and (not canaccessvalue or canaccessvalue(value)) then
+            lockdown = value and true or false
+        end
     end
     Watchdog._tick(behaviorNow(), lockdown)
+end
+
+local function onTick()
+    local ok, err = pcall(tickInner)
+    if not ok then
+        -- 巡检体内的任何报错都带模块前缀抛出：受限状态下堆栈是机密，
+        -- Bugsack 里的「watchdog-tick:」前缀是唯一定位手段
+        error("watchdog-tick: " .. tostring(err), 0)
+    end
 end
 
 -- 开始巡检。仅游戏环境可用（需要 CreateFrame / C_Timer）；重复调用只生效一次。

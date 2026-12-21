@@ -164,6 +164,12 @@ local function printStatus()
         local stats = ns.ChatHook.SecretStats()
         printToPlayer(string.format("机密值消息：整条不可读 %d 条，受限身份 %d 条",
             stats.lockedAll, stats.restrictedSender))
+        -- 副本机密暂停计数：受限期间管线整条让路，消息原样放行。
+        -- 只在非零时显示，平时不打扰状态输出。
+        if stats.suspendedMessages and stats.suspendedMessages > 0 then
+            printToPlayer(string.format("副本机密暂停：已放行 %d 条（受限期间不拦不计分）",
+                stats.suspendedMessages))
+        end
     end
     -- 管线健康：聊天锁定卡死或注册丢失时，过滤在静默失效，这里看得见
     if ns.PipelineWatchdog then

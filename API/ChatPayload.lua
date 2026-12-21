@@ -55,17 +55,27 @@ end
 
 -- 队伍 / 团队成员判定。UnitInParty / UnitInRaid 接受的是 unitToken（"party1"、"raid3"），
 -- 传玩家名恒为 false，因此只能用载荷里的 GUID 逐个比对。
+-- UnitGUID 在身份受限状态下可能返回机密值，与载荷 GUID 比较前先过 canaccessvalue，
+-- 读不了的成员按「不是队友」处理（宁可正常过滤也不误豁免）。
 local function isGroupMemberByGUID(guid)
     if type(guid) ~= "string" or guid == "" or not canaccessvalue(guid) then
         return false
     end
     if IsInRaid and IsInRaid() then
         for i = 1, GetNumGroupMembers() do
-            if UnitGUID("raid"..i) == guid then return true end
+            local unitGuid = UnitGUID("raid"..i)
+            if unitGuid ~= nil and (not canaccessvalue or canaccessvalue(unitGuid))
+                and unitGuid == guid then
+                return true
+            end
         end
     elseif IsInGroup and IsInGroup() then
         for i = 1, GetNumGroupMembers() do
-            if UnitGUID("party"..i) == guid then return true end
+            local unitGuid = UnitGUID("party"..i)
+            if unitGuid ~= nil and (not canaccessvalue or canaccessvalue(unitGuid))
+                and unitGuid == guid then
+                return true
+            end
         end
     end
     return false
@@ -92,7 +102,9 @@ function ChatPayload.SenderExemptions(shortName, guid)
     return info
 end
 
--- 频道上下文：由 zoneChannelID 与 GetChannelInfoFromIdentifier 判定
+-- 频道上下文：由 zoneChannelID 与 GetChannelInfoFromIdentifier 判定。
+-- 副本等沟通受限地图上 zoneChannelID 与频道基名都可能单独是机密值：
+-- 数字比对、字符串比较都会报错，先过 canaccessvalue，不可读的按缺失处理。
 function ChatPayload.ChannelContext(zoneChannelID, channelBaseName)
     local context = { isGeneralChannel = false, isCustomChannel = false }
     -- 频道基名（综合、交易、自定义频道名……）可读时随上下文带出，过滤信息窗口的
@@ -103,20 +115,78 @@ function ChatPayload.ChannelContext(zoneChannelID, channelBaseName)
             and channelBaseName ~= "" then
         context.channelName = channelBaseName
     end
-    if type(zoneChannelID) == "number" and zoneChannelID > 0 and C_ChatInfo then
+    if type(zoneChannelID) == "number"
+            and (not canaccessvalue or canaccessvalue(zoneChannelID))
+            and zoneChannelID > 0 and C_ChatInfo then
         local generalID = C_ChatInfo.GetGeneralChannelID()
         if generalID and zoneChannelID == generalID then
             context.isGeneralChannel = true
             return context
         end
     end
-    if type(channelBaseName) == "string" and channelBaseName ~= "" and C_ChatInfo then
-        local info = C_ChatInfo.GetChannelInfoFromIdentifier(channelBaseName)
-        if info and info.channelType == Enum.PermanentChatChannelType.Custom then
+    -- 自定义频道判定只对可读基名发起：机密值既不能做比较，也不能传给
+    -- GetChannelInfoFromIdentifier（文档 SecretArguments: AllowedWhenUntainted，
+    -- 插件这类被污染调用方传机密值会被拒）。context.channelName 在上方已确认
+    -- 可读且非空，直接复用，不再碰原始参数。返回的 info 表在受限状态下
+    -- 也可能是机密表，索引前先过 canaccesstable，读不了按未知频道处理。
+    if context.channelName and C_ChatInfo then
+        local info = C_ChatInfo.GetChannelInfoFromIdentifier(context.channelName)
+        if type(info) == "table"
+                and (not canaccesstable or canaccesstable(info))
+                and info.channelType == Enum.PermanentChatChannelType.Custom then
             context.isCustomChannel = true
         end
     end
     return context
+end
+
+-- 会导致聊天载荷变机密值的限制类型（Enum.AddOnRestrictionType 的成员名）。
+-- 聊天锁定（Chat）与沟通受限地图（Map，副本/团队本）之外，首领战（Encounter）、
+-- 挑战模式（ChallengeMode）、PvP 对局（PvPMatch）生效期间载荷同样机密
+-- （事件文档 SecretInChatMessagingLockdown 的触发条件）。Combat 不影响聊天
+-- 载荷可读性（2026-12-06 实测），不参与判定。
+local CHAT_RESTRICTION_TYPES = { "Chat", "Map", "Encounter", "ChallengeMode", "PvPMatch" }
+
+-- 聊天处理是否应暂停：任一相关限制生效即为 true。
+-- 查询结果不可读（机密值）按「受限」处理——读不了状态就别处理消息；
+-- 查询设施缺失（离线测试 / 旧客户端）按「未受限」处理，交给逐字段守卫兜底。
+-- 返回值恒为 boolean，不抛错（内部查询全部 pcall）。
+function ChatPayload.ChatRestrictionActive()
+    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
+        local ok, value = pcall(C_ChatInfo.InChatMessagingLockdown)
+        if not ok then
+            return true
+        end
+        if not canaccessvalue or not canaccessvalue(value) then
+            return true
+        end
+        if value then
+            return true
+        end
+    end
+    if not (C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive) then
+        return false
+    end
+    local types = Enum and Enum.AddOnRestrictionType
+    if not types then
+        return false
+    end
+    for i = 1, #CHAT_RESTRICTION_TYPES do
+        local restrictionType = types[CHAT_RESTRICTION_TYPES[i]]
+        if restrictionType ~= nil then
+            local ok, value = pcall(C_RestrictedActions.IsAddOnRestrictionActive, restrictionType)
+            if not ok then
+                return true
+            end
+            if not canaccessvalue or not canaccessvalue(value) then
+                return true
+            end
+            if value then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 return ChatPayload

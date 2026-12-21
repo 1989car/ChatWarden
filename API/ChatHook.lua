@@ -42,7 +42,16 @@ local SEEN_LIMIT = 200
 -- 玩家消息在过图读图等受限状态到达时，客户端会把载荷换成机密值（见 api 手册
 -- CHAT_MSG_* 的 SecretInChatMessagingLockdown 标记），这是「刷屏没有被拦/精简」
 -- 的已知来源之一；这两个计数用来在事后确认它真的发生过。
-local secretStats = { lockedAll = 0, restrictedSender = 0 }
+-- 注意暴雪包装层只检查正文（arg1）可读就放行回调（ChatFrameFilters.lua:115-118），
+-- 所以除了上面两种整块状态，还有第三种「部分机密」：正文与发送者可读，
+-- 但 arg7/arg9/arg11 等后续字段单独是机密值（副本等沟通受限地图实测，2026-12-20）。
+-- 这类载荷走正常路径，进入键与频道判定的字段在下方逐个过 accessible()，
+-- 不可读按缺失处理；改写回传的参数不在此列——机密值作为值原样回传是安全的。
+-- 第四种应对是「整条让路」：受限期间（副本等沟通受限地图）管线直接暂停，
+-- 消息原样放行并计数（suspendedMessages，见下方的暂停门）——这是用户要求的
+-- 默认行为：进入副本就不再处理，恢复后自动继续。逐字段守卫与阶段化报错
+-- 仍然保留，作为暂停门判断偏差时的兜底。
+local secretStats = { lockedAll = 0, restrictedSender = 0, suspendedMessages = 0 }
 
 -- 受限身份路径用的占位玩家键：身份不可读时没有真实键可写进判定记录。
 function ChatHook.SecretStats()
@@ -82,12 +91,27 @@ local function behaviorNow()
     return time()
 end
 
+-- 机密值过滤：受限状态下正文之后的载荷字段可能单独变机密值，而机密值上
+-- tostring、比较、算术都直接报错。进入去重键、频道键、频道判定的字段先过这里，
+-- 不可读的按 nil 处理（下游按「上下文缺失」走保守路径）。
+-- canaccessvalue 缺失（离线测试未打桩）时视为可读，保持纯函数可测。
+local function accessible(value)
+    if value == nil or not canaccessvalue or canaccessvalue(value) then
+        return value
+    end
+    return nil
+end
+
 -- 去重键：同一 lineID 代表同一条消息实例。
 -- 同一条 lineID 在不同频道（channelBaseName）下是不同的消息，因此把频道身份也拼进键里，
 -- 否则综合频道与某个自定义频道里的同号消息会被误判成重复。
 -- 这里用字符串拼接而不是 string.format：热路径上每条消息都要拼一次，
 -- format 的参数解析比拼接慢一个量级。
+-- lineID 与频道基名在受限状态可能是机密值，tostring 直接报错（2026-12-20 副本
+-- 战斗报错的修复点），先过滤再拼；lineID 不可读时退回「事件+发送者+文本+时间」键。
 function ChatHook.DedupeKey(event, sender, text, lineID, now, channelBaseName)
+    lineID = accessible(lineID)
+    channelBaseName = accessible(channelBaseName)
     if lineID and lineID ~= 0 then
         return tostring(event) .. ":" .. tostring(lineID) .. ":" .. tostring(channelBaseName or "")
     end
@@ -420,8 +444,10 @@ end
 -- 返回值形状与 onChatEvent 一致：true=拦截；false, ...=改写回传；nil=放行不改写。
 local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
         arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
-    -- 频道字段（arg9）同样可能不可读：读不了就不做频道判定，Policy 会按
-    -- 「其它区域频道」这一保守值处理，精简与关键词对它依然生效。
+    stage = "restricted-context"
+    -- 频道字段（arg9 / arg7）同样可能不可读：arg9 可读才做频道判定，Policy 会按
+    -- 「其它区域频道」这一保守值处理，精简与关键词对它依然生效
+    --（arg7 的守卫在 ChatPayload.ChannelContext 内部）。
     -- 基名可读时随上下文带出，判定记录同样带上真实频道名（限频道类种类）。
     local context = nil
     if canaccessvalue(arg9) then
@@ -436,6 +462,7 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
 
     -- 去重只靠可读字段拼键：lineID 不可读时退回文本。
     -- 同一条消息会在每个聊天框各回调一次，只有第一个做完整判定，其余重放决定。
+    stage = "restricted-key"
     local key
     if canaccessvalue(arg11) and (arg11 or 0) ~= 0 then
         key = tostring(event) .. ":" .. tostring(arg11)
@@ -464,6 +491,7 @@ local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
     local discard = false
     local args = nil
     local decision = nil
+    stage = "restricted-decide"
     local blockedName = evaluateKeywords(db, settings, arg1)
     if blockedName then
         decision = makeDecision(kind, RESTRICTED_SENDER_KEY,
@@ -535,10 +563,13 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     local behaviorNow = behaviorNow()
     -- 频道键：事件名 + 频道基名（arg9），保证样本按频道隔离。
     -- 频道键在多条消息之间是同一个，记住上一次的结果省掉每条消息一次的拼接。
-    if event ~= lastChannelEvent or arg9 ~= lastChannelName then
+    -- 基名可能是机密值：比较与 tostring 都会报错，而且缓存里绝不能存进机密值
+    -- （之后与可读基名的比较同样会炸），先按可访问性过滤成可读值或 nil。
+    local channelBaseName = accessible(arg9)
+    if event ~= lastChannelEvent or channelBaseName ~= lastChannelName then
         lastChannelEvent = event
-        lastChannelName = arg9
-        lastChannelKey = event .. "|" .. tostring(arg9)
+        lastChannelName = channelBaseName
+        lastChannelKey = event .. "|" .. tostring(channelBaseName or "")
     end
     local channelKey = lastChannelKey
     local periodic = ns.Behavior.Sample(behaviorNow, pid, channelKey)
@@ -570,9 +601,66 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     return false, nil, nil
 end
 
-local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+-- 出错阶段标记：受限状态下堆栈本身是机密（debugstack 拿不到行号，BugGrabber
+-- 只能存下「debugstack() returned secrets」），回调体里任何一次报错都把当前
+-- 阶段名拼进错误信息重新抛出——Bugsack 里「阶段名: 原错误」直接指明哪一步
+-- 漏了守卫，不用再等下一次复现去猜。
+local stage = "entry"
+
+-- 副本机密暂停门：受限状态（聊天锁定 / 沟通受限地图等）下聊天载荷整条或逐字段
+-- 变机密值，管线无法处理——与其每条消息擦着机密值边界走，不如受限期间整条让路：
+-- 回调立即返回（消息照常显示），限制解除后自动继续。
+-- 状态缓存 + 事件刷新（ADDON_RESTRICTION_STATE_CHANGED，见 ensureRestrictionFrame）
+-- + 每秒懒刷新兜底（防事件漏发）。失败安全语义见 ChatPayload.ChatRestrictionActive。
+local restrictionCache = nil
+local restrictionCheckedAt = 0
+local RESTRICTION_CHECK_INTERVAL = 1
+
+-- force=true 跳过懒刷新节流立即重查（事件回调与测试用）。
+local function refreshRestriction(force)
+    local now = behaviorNow()
+    if not force and restrictionCache ~= nil
+        and now - restrictionCheckedAt < RESTRICTION_CHECK_INTERVAL then
+        return restrictionCache
+    end
+    restrictionCheckedAt = now
+    if ns.ChatPayload and ns.ChatPayload.ChatRestrictionActive then
+        restrictionCache = ns.ChatPayload.ChatRestrictionActive() and true or false
+    else
+        restrictionCache = false
+    end
+    return restrictionCache
+end
+
+local restrictionFrame = nil
+
+-- 受限状态变化事件：即时刷新缓存。帧创建一次常驻——插件停用时过滤回调本就
+-- 未注册，缓存多刷新几次没有代价。
+local function ensureRestrictionFrame()
+    if restrictionFrame or type(CreateFrame) ~= "function" then
+        return
+    end
+    restrictionFrame = CreateFrame("Frame", "ChatWardenRestrictionGate")
+    restrictionFrame:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+    restrictionFrame:SetScript("OnEvent", function()
+        refreshRestriction(true)
+    end)
+end
+
+local function onChatEventInner(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
+        arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    stage = "guards"
     -- 心跳先行：哪怕后面任何守卫提前放行，「回调被调用过」这个事实本身要记下。
+    -- 暂停门也在这之后：暂停期间回调仍被调用（只是立即返回），LastInvocationAt
+    -- 照常推进，看门狗不会把「有意暂停」误判成管线失联。
     lastInvocation = behaviorNow()
+    -- 副本机密暂停门：受限期间整条放行，不碰载荷。
+    stage = "restriction-gate"
+    if refreshRestriction(false) then
+        secretStats.suspendedMessages = secretStats.suspendedMessages + 1
+        return
+    end
+    stage = "guards"
     local db = ns.Storage.GetDB()
     -- 不再在每条消息上跑 EnsureDefaults：同一消息会在 N 个聊天框各触发一次回调，
     -- 补默认已由 ADDON_LOADED 执行一次。这里只做守卫，字段缺失就放行。
@@ -600,6 +688,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     local text = arg1
     -- arg2 是完整名（跨服带 realm），arg12 是发送者 GUID。
     -- 内部键用 pid（GUID 优先），显示用完整名。
+    stage = "normalize"
     local guid = ns.ChatPayload.AccessibleGuid(arg12)
     local pid, fullName, shortName = ns.ChatPayload.NormalizeSender(arg2, guid)
     if not pid then
@@ -623,6 +712,7 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     -- 同一条消息会在每个聊天框各回调一次。只有第一个处理的聊天框做完整判定；
     -- 其余聊天框必须重放同一个决定——拦截要一起拦、改写要一起改，
     -- 否则被拦的消息会在第二个聊天框按原文漏出来（多 tab 看同一频道时）。
+    stage = "dedupe"
     local key = ChatHook.DedupeKey(event, pid, text, arg11, now, arg9)
     if not claimSeen(key) then
         return replayOutcome(key)
@@ -636,8 +726,11 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
             arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14))
     end
 
-    local discard, args, decision = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
+    local discard, args, decision
+    stage = "decide"
+    discard, args, decision = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
         text, now, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    stage = "store"
     storeOutcome(key, discard, args)
     if record then
         ns.RawLog.Complete(record, discard, args, decision)
@@ -652,10 +745,27 @@ local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
     end
 end
 
+-- 成功时原样转发全部返回值（改写路径要回传 14 个参数，不能截断）；
+-- 失败时把阶段名拼进错误信息重新抛出——报错行为与旧版一致（包装层照样
+-- 收到错误、消息照常放行），只是 Bugsack 里能直接看到出错环节。
+local function forwardPipelineError(ok, err, ...)
+    if not ok then
+        error(stage .. ": " .. tostring(err), 0)
+    end
+    return err, ...
+end
+
+local function onChatEvent(chatFrame, event, arg1, arg2, arg3, arg4, arg5, arg6,
+        arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
+    return forwardPipelineError(pcall(onChatEventInner, chatFrame, event,
+        arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14))
+end
+
 function ChatHook.Enable()
     if registered then
         return
     end
+    ensureRestrictionFrame()
     for _, event in ipairs(FILTER_EVENTS) do
         ChatFrameUtil.AddMessageEventFilter(event, onChatEvent)
     end
@@ -675,8 +785,10 @@ end
 -- 离线测试导出：仅供 tests/test_chathook.lua 使用，不属于插件接口。
 -- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats
 -- / LastInvocationAt（管线看门狗取心跳用），ChannelNameFor 是本模块内部用的纯函数。
+-- RefreshRestriction 供测试在改完限制桩后强制刷新暂停门缓存（真机由事件驱动）。
 ChatHook._test = {
     BehaviorNow = behaviorNow,
+    RefreshRestriction = refreshRestriction,
     EvaluateKeywords = evaluateKeywords,
     ResolvePlayerVerdict = resolvePlayerVerdict,
     TrackDuplicate = trackDuplicate,

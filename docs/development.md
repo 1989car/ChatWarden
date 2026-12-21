@@ -133,7 +133,11 @@ PowerShell 5.1 的 `Remove-Item`（含 `-Recurse`）与 `cmd /c rmdir` 都只删
 
 ### 机密值
 
-聊天锁定期间消息内容与玩家名都是机密值，直接参与字符串操作会报错。暴雪的过滤器包装层会先做 `canaccessvalue` 判断，不可访问时不调用我们的回调；`API/ChatHook.lua` 里仍保留自己的 `canaccessvalue` 前置检查，且用 `lineID` 以外可能为机密值的载荷（如 `guid`）前同样先判断。
+受限状态（聊天锁定，以及副本等沟通受限地图）下，载荷字段可能变成机密值，直接参与字符串操作（`tostring`、比较、取长度）会报错。暴雪的过滤器包装层只检查正文（arg1）可读就放行回调（`ChatFrameFilters.lua:115-118`），其余字段可能单独是机密值——2026-12-20 副本战斗里 `tostring(arg9)` 连报 58 次实锤。因此 `API/ChatHook.lua` 在入口保留自己的 `canaccessvalue` 前置检查（整条不可读→放行；名字不可读→受限身份路径），凡参与运算的字段——去重键里的 `lineID` 与 `channelBaseName`、频道键缓存、`ChannelContext` 里的 `zoneChannelID` 与基名、`guid`、成员 `UnitGUID` 比较、`GetPlayerInfoByGUID` 的职业键、`GetChannelInfoFromIdentifier` 返回表——都逐个过 `canaccessvalue`/`canaccesstable`，不可读按缺失处理。改写回传的参数不在此列：机密值作为值原样回传给客户端是安全的，只有读内容才报错。`C_ChatInfo.InChatMessagingLockdown()` 在锁定态也可能返回机密值，看门狗巡检对查询结果同样先过 `canaccessvalue`。
+
+两处兜底诊断：① 过滤回调体按阶段推进（guards / normalize / dedupe / decide / store 与 restricted-*），体内任何报错都带阶段名重新抛出——受限状态下 `debugstack` 本身是机密（BugGrabber 只存得下「debugstack() returned secrets」），Bugsack 里「阶段名: 原错误」是唯一定位手段；② 看门狗巡检的报错带「watchdog-tick:」前缀。
+
+暂停门（2026-12-20，用户要求的默认行为）：任一「会导致聊天载荷机密」的限制生效——聊天锁定（Chat）、沟通受限地图（Map，副本/团队本）、首领战（Encounter）、挑战模式（ChallengeMode）、PvP 对局（PvPMatch）——过滤回调在心跳记录后立即返回，整条放行、不拦不计分，`suspendedMessages` 计数在 `/cwz status` 非零时显示「副本机密暂停：已放行 N 条」。Combat 不影响聊天载荷可读性（2026-12-06 实测），不参与判定。状态聚合在 `ChatPayload.ChatRestrictionActive`（查询全部 pcall，结果不可读按受限处理=失败安全；查询设施缺失按未受限处理，离线测试由逐字段守卫兜底），由 `ADDON_RESTRICTION_STATE_CHANGED` 事件即时刷新、每秒懒刷新兜底，无轮询循环。暂停门放在心跳之后：暂停期间回调仍被调用，看门狗不会把有意暂停误判成失联；包装层整条跳过（arg1 机密）时心跳照旧冻结，锁定卡死提示逻辑不受影响。代价：副本里关键词与精简不再生效——实测副本载荷本来就几乎全部不可读（正常路径零处理），实际损失接近零。
 
 锁定**可能卡死不解除**（2026-12-19 真机实锤：换层后锁定持续到登出，4 个多小时里回调一次都没被调用、零报错，过滤静默失效——消息照常显示，用户只会觉得「怎么没拦」）。这种失联靠 `API/PipelineWatchdog.lua` 发现：监听帧记聊天事件心跳，`ChatHook.LastInvocationAt` 记回调心跳，事件在到而回调不来持续约 2 分钟即失联，锁定中提示 `/reload`、否则自动重注册。看门狗与过滤器同开同关（`SettingsPanel.SetEnabled` 是唯一启停入口），停用插件时回调不来属正常，看门狗必须休眠。
 

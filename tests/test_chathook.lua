@@ -489,7 +489,10 @@ testCondenseSkipsWhenNotShorter()
 --   2. 发送者身份是机密值（聊天锁定期间收到）时走受限身份路径：
 --      精简与关键词仍然生效，按人规则（登记/评分）全部跳过；
 --   3. 整条载荷都不可读时原样放行并计数；
---   4. SecretStats 计数与查询。
+--   4. SecretStats 计数与查询；
+--   5. 多聊天框重放；
+--   6/7. 部分机密载荷（副本等沟通受限地图）：正文与发送者可读，arg9/arg11
+--      单独是机密值时回调必须照常完成判定（2026-12-20 副本战斗报错回归）。
 do
     -- 保存并替换游戏全局；结束时逐项还原，避免影响后续测试文件。
     -- 注意 saved[name] = nil 不会存进表（pairs 遍历不到），所以要单独记下名字列表。
@@ -504,6 +507,16 @@ do
     local SECRET = "\1secret\1" -- canaccessvalue 对它返回 false 的哨兵值
     stubGlobal("canaccessvalue", function(value)
         return value ~= SECRET
+    end)
+    -- 模拟真机 kstring 引擎：机密值上 tostring 直接报错（文案与真机一致）。
+    -- 离线 Lua 没有机密值机制，不打这个桩的话，「守卫被移除」的回归在离线
+    -- 会安静通过（tostring(哨兵串) 本身合法），测试就失去了检测意义。
+    local rawToString = tostring
+    stubGlobal("tostring", function(value)
+        if value == SECRET then
+            error("attempt to perform string conversion on a secret string value", 2)
+        end
+        return rawToString(value)
     end)
     stubGlobal("Ambiguate", function(name) return name end)
     stubGlobal("time", os.time)
@@ -623,6 +636,93 @@ do
     local rSecond = callFilter(string.rep("广告", 20), SECRET, 777, "CHAT_MSG_CHANNEL")
     H.assertTrue(rSecond[1] ~= true, "受限身份重放不应拦截")
     H.assertEqual(rSecond[2], "[精简] 广告 ×20", "受限身份第二帧必须重放改写结果")
+
+    -- 6) 副本 / 沟通受限地图的部分机密载荷（2026-12-20 副本战斗报错回归）：
+    --    暴雪包装层只检查正文（arg1）可读就放行回调，正文与发送者都可读时，
+    --    频道基名（arg9）可能单独是机密值——旧实现在去重键 tostring(arg9) 与
+    --    频道键比较上直接报错，整条回调中断。
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.condenseEnabled = true
+    -- 王五在第 5b 节发过消息且 GetTime 桩恒为 1000，不清零间隔就会先被
+    -- 「同玩家最小间隔」拦下，轮不到验证本节的目标行为
+    _G.ChatWardenDB.settings.minIntervalSamePlayer = 0
+
+    -- 与 callFilter 同布局，仅 arg9 换成机密哨兵
+    local function callFilterSecretArg9(text, playerName, lineID)
+        return { captured(nil, "CHAT_MSG_CHANNEL", text, playerName, "通用", "测试频道",
+            playerName, "", 37, 9, SECRET, 1, lineID, 0, "Player-1096-00000001", nil, nil) }
+    end
+
+    -- 先验证改写（此时王五还是干净分数；关键词拦截会累积行为信号，放在后面）
+    local secretBaseRewrite = callFilterSecretArg9(string.rep("广告", 20), "王五", 889)
+    H.assertEqual(secretBaseRewrite[2], "[精简] 广告 ×20", "arg9 机密时精简改写仍应生效")
+
+    local secretBaseBlock = callFilterSecretArg9("代练速来", "王五", 888)
+    H.assertTrue(secretBaseBlock[1] == true, "arg9 机密时关键词拦截仍应生效（回调不得报错中断）")
+    local secretBaseDecision = decisions[#decisions]
+    H.assertNotNil(secretBaseDecision, "arg9 机密的拦截应通知判定总线")
+    H.assertNil(secretBaseDecision.channelName, "arg9 机密时判定记录不带频道名")
+
+    -- arg9 机密不得污染频道键缓存：之后同事件的普通消息照常带出频道名
+    local afterSecret = callFilter("代练速来", "孙七", 890, "CHAT_MSG_CHANNEL")
+    H.assertTrue(afterSecret[1] == true, "arg9 恢复可读后关键词拦截照常")
+    local afterSecretDecision = decisions[#decisions]
+    H.assertEqual(afterSecretDecision.channelName, "大脚世界频道",
+        "机密基名不得污染频道键缓存，后续可读消息照常带频道名")
+
+    -- 7) lineID（arg11）是机密值：去重键退回「事件+发送者+文本+时间」，回调照常完成
+    local function callFilterSecretArg11(text, playerName)
+        return { captured(nil, "CHAT_MSG_CHANNEL", text, playerName, "通用", "测试频道",
+            playerName, "", 37, 9, "大脚世界频道", 1, SECRET, 0, "Player-1096-00000001", nil, nil) }
+    end
+    local secretLineBlock = callFilterSecretArg11("代练速来", "赵六")
+    H.assertTrue(secretLineBlock[1] == true, "arg11 机密时关键词拦截仍应生效（回调不得报错中断）")
+    local secretLineReplay = callFilterSecretArg11("代练速来", "赵六")
+    H.assertTrue(secretLineReplay[1] == true, "arg11 机密时同键第二帧应重放拦截决定")
+
+    -- 8) 管线兜底验证：回调体内任何报错都带阶段名重新抛出。受限状态下堆栈本身
+    --    是机密（BugGrabber 只能存下「debugstack() returned secrets」），
+    --    Bugsack 里「阶段名: 原错误」是唯一定位手段，报错不静默吞掉。
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.minIntervalSamePlayer = 0
+    local realSample = ns.Behavior.Sample
+    ns.Behavior.Sample = function()
+        error("attempt to perform string conversion on a secret string value")
+    end
+    local ok, pipelineErr = pcall(captured, nil, "CHAT_MSG_CHANNEL", "代练速来", "钱八", "通用", "测试频道",
+        "钱八", "", 37, 9, "大脚世界频道", 1, 991, 0, "Player-1096-00000001", nil, nil)
+    ns.Behavior.Sample = realSample
+    H.assertFalse(ok, "回调体内的报错应重新抛出（诊断可见）")
+    H.assertContains(tostring(pipelineErr), "decide:", "抛出的错误应带阶段名前缀")
+    H.assertContains(tostring(pipelineErr), "secret string", "阶段前缀后应保留原始错误信息")
+
+    -- 9) 副本机密暂停门：受限期间整条放行并计数，限制解除后自动恢复处理。
+    --    RefreshRestriction(true) 跳过懒刷新节流（GetTime 桩恒定，节流会挡住重查）。
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    _G.ChatWardenDB.settings.condenseEnabled = true
+    _G.ChatWardenDB.settings.minIntervalSamePlayer = 0
+    stubGlobal("C_RestrictedActions", {
+        IsAddOnRestrictionActive = function(t) return t == 5 end, -- Map 生效（副本）
+    })
+    stubGlobal("Enum", {
+        PermanentChatChannelType = { Custom = 3 },
+        AddOnRestrictionType = { Chat = 6, Map = 5, Combat = 1, Encounter = 2, ChallengeMode = 3, PvPMatch = 4 },
+    })
+    T.RefreshRestriction(true)
+    local suspendedBefore = ChatHook.SecretStats().suspendedMessages
+    local decisionCountBefore = #decisions
+    local suspendedMsg = callFilter("代练速来", "周九", 992, "CHAT_MSG_CHANNEL")
+    H.assertNil(suspendedMsg[1], "受限期间消息应整条放行")
+    H.assertEqual(#suspendedMsg, 0, "受限期间不应回传任何参数")
+    H.assertEqual(ChatHook.SecretStats().suspendedMessages, suspendedBefore + 1,
+        "受限期间应累计 suspendedMessages 计数")
+    H.assertEqual(#decisions, decisionCountBefore, "受限期间不应产生判定记录")
+
+    -- 限制解除：恢复处理
+    _G.C_RestrictedActions.IsAddOnRestrictionActive = function() return false end
+    T.RefreshRestriction(true)
+    local resumed = callFilter("代练速来", "周九", 993, "CHAT_MSG_CHANNEL")
+    H.assertTrue(resumed[1] == true, "限制解除后应恢复关键词拦截")
 
     -- 还原全局
     for _, name in ipairs(stubbedNames) do
