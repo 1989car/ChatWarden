@@ -444,11 +444,11 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <tr><td>单条消息加分合计上限</td><td>5 分</td><td>信号数组保留<strong>名义分值</strong>（与规格表一致），只有实际计入的合计被压缩到 5；返回值里 <code>applied</code> 是实际计入值，<code>capped</code> 标记是否被压缩</td></tr>
       <tr><td>玩家累计分值上限</td><td>100 分</td><td>超出直接截断</td></tr>
       <tr><td>衰减公式</td><td><code>分值(t) = 存储分值 × 0.5 ^ (Δt / 半衰期)</code></td><td>不用定时器累减：存档只存「上次计算的分值 + 时间戳」，读取时按 now 现算</td></tr>
-      <tr><td>半衰期</td><td>默认 30 分钟（设置 1 分钟–14 天，滑块按分钟/小时/天分段步进）</td><td>越小恢复越快</td></tr>
+      <tr><td>半衰期</td><td>默认 6 小时（设置 1 分钟–14 天，滑块按分钟/小时/天分段步进）</td><td>越小恢复越快</td></tr>
       <tr><td>负时间差</td><td>按「早已过期」处理</td><td>只会来自客户端重启（GetTime 归零）或系统时钟回拨，此时存档分值无法按真实经过时间折算</td></tr>
     </tbody>
   </table>
-  <p>示例（半衰期 30 分钟，初始 8 分）：0 分钟 → 8.0；30 分钟 → 4.0；60 分钟 → 2.0；120 分钟 → 0.5（低于 0.5 即被清理）。</p>
+  <p>示例（半衰期 6 小时，初始 8 分）：0 小时 → 8.0；6 小时 → 4.0；12 小时 → 2.0；24 小时 → 0.5（低于 0.5 即被清理）。</p>
 
   <h3>8.4 防误伤规则</h3>
   <ol>
@@ -484,11 +484,11 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
       <tr><td>启用自动评分</td><td><code>settings.scoreEnabled</code></td></tr>
       <tr><td>启用过滤信息 tab</td><td><code>settings.filteredTabEnabled</code></td></tr>
       <tr><td>豁免好友与队友</td><td><code>settings.exemptFriends</code></td></tr>
-      <tr><td>精简重复内容（默认关）</td><td><code>settings.condenseEnabled</code></td></tr>
+      <tr><td>精简重复内容（默认开）</td><td><code>settings.condenseEnabled</code></td></tr>
       <tr><td>记录原始聊天语料（调试，默认关）</td><td><code>settings.rawLogEnabled</code></td></tr>
       <tr><td rowspan="4">滑块</td><td>屏蔽阈值（5–50，默认 20）</td><td><code>settings.threshold</code></td></tr>
-      <tr><td>半衰期（1 分钟–14 天，默认 30 分钟）</td><td><code>settings.halfLifeMinutes</code></td></tr>
-      <tr><td>过滤记录条数上限（50–500，步长 10，默认 200）</td><td><code>settings.logLimit</code></td></tr>
+      <tr><td>半衰期（1 分钟–14 天，默认 6 小时）</td><td><code>settings.halfLifeMinutes</code></td></tr>
+      <tr><td>过滤记录条数上限（50–500，步长 10，默认 500）</td><td><code>settings.logLimit</code></td></tr>
       <tr><td>同玩家最小间隔（0–60 秒，步进 1，默认 3）</td><td><code>settings.minIntervalSamePlayer</code></td></tr>
       <tr><td>频道开关 ×6</td><td>综合 / 其它区域 / 自定义 / 说 / 喊 / 密语</td><td><code>settings.channels.*</code></td></tr>
       <tr><td>子分类「过滤信息」</td><td>画布：拦截原因统计 + 颜色图例 + 最近记录预览（只读），另有「打开过滤信息 tab」与「清空记录」（两步确认）两个按钮</td><td>清空 <code>filteredLog</code></td></tr>
@@ -518,10 +518,10 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
 <section id="data">
   <h2 class="sec">11. 存档结构与迁移</h2>
 <pre><code>ChatWardenDB = {
-  version = 3,
+  version = 4,
   settings = {
     enabled, keywordEnabled, scoreEnabled, filteredTabEnabled,
-    exemptFriends, threshold = 20, halfLifeMinutes = 30, logLimit = 200,
+    exemptFriends, threshold = 20, halfLifeMinutes = 360, logLimit = 500,
     channels = { general, zone, custom, say, yell, whisper },
   },
   keywords = { ["代练"] = { type = "包含", builtin = true }, ... },

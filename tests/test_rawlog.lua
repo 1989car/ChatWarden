@@ -342,7 +342,7 @@ testExportRejectsMissingBuffer()
 local function testReplayCorpus()
     local replayer = H.loadModule("tests/replay_corpus.lua")
     -- 三条记录：唯一放行、关键词拦截（重放应复现）、记录为精简改写
-    --（重放环境是默认档、condenseEnabled=false，应重放成放行——判一次不一致计数）
+    --（重放默认档现在默认开启精简，改写记录应复现 rewrite）
     local corpus = {
         { time = 1000, event = "CHAT_MSG_SAY",
           args = { [1] = "平常的一句", [2] = "张三", [11] = 1, [12] = "Player-1-AAAA" },
@@ -358,16 +358,17 @@ local function testReplayCorpus()
     local result = replayer.Replay(corpus)
     H.assertEqual(result.total, 3, "重放应处理全部记录")
     H.assertEqual(result.counts.block, 1, "关键词消息重放后仍应拦截")
-    H.assertEqual(result.counts.pass, 2, "默认档没有精简，改写记录与普通消息都应放行")
+    H.assertEqual(result.counts.pass, 1, "默认档下唯一文本应放行")
+    H.assertEqual(result.counts.rewrite, 1, "默认档下精简改写记录应复现")
     H.assertEqual(result.reasons.keyword, 1, "拦截原因应归入 keyword")
 
     H.assertEqual(result.verdicts[1].replay, "pass", "唯一文本应重放为放行")
     H.assertEqual(result.verdicts[2].replay, "block", "关键词消息应重放为拦截")
     H.assertContains(result.verdicts[2].reason or "", "代练", "重放拦截应带原因")
-    H.assertEqual(result.verdicts[3].replay, "pass", "精简关闭时改写记录应重放为放行")
+    H.assertEqual(result.verdicts[3].replay, "rewrite", "默认档（精简开）改写记录应复现 rewrite")
 
-    -- 判定一致计数：1、2 两条一致，第 3 条因重放环境无精简而不一致
-    H.assertEqual(result.matches, 2, "一致计数应按 verdict 逐条比对")
+    -- 判定一致计数：默认档三条全部一致
+    H.assertEqual(result.matches, 3, "一致计数应按 verdict 逐条比对")
 
     -- restricted 记录重放不出受限路径：没有发送者，管线跳过、按放行计入
     local restrictedResult = replayer.Replay({
@@ -383,6 +384,11 @@ local function testReplayCorpus()
     H.assertContains(report, "共 3 条", "报告应带汇总行")
     H.assertContains(report, "[2] 重放=block(关键词:代练) 记录=block(关键词:代练)",
         "明细行应同时给出重放判定与记录判定")
+
+    -- opts.condenseEnabled=false 对齐精简默认还关闭时捕获的旧语料：改写记录重放为放行
+    local legacyOff = replayer.Replay(corpus, { condenseEnabled = false })
+    H.assertEqual(legacyOff.counts.pass, 2, "关闭精简后改写记录与普通消息都应放行")
+    H.assertEqual(legacyOff.matches, 2, "关闭精简后只有前两条与记录一致")
 
     -- opts.condenseEnabled=true 时，精简改写记录应复现 rewrite
     local condensed = replayer.Replay(corpus, { condenseEnabled = true })

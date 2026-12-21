@@ -68,7 +68,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function copyConfig(config)
-    local out = { threshold = 20, halfLifeMinutes = 30 }
+    local out = { threshold = 20, halfLifeMinutes = 360 }
     if type(config) == "table" then
         if type(config.threshold) == "number" then out.threshold = config.threshold end
         if type(config.halfLifeMinutes) == "number" then out.halfLifeMinutes = config.halfLifeMinutes end
@@ -456,7 +456,7 @@ function ScoreEngine.DecayedScore(engine, entry, now)
     if elapsed == 0 then
         return score
     end
-    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 30, 0.01) * 60
+    local halfLife = math.max((engine.config or {}).halfLifeMinutes or 360, 0.01) * 60
     return score * (0.5 ^ (elapsed / halfLife))
 end
 

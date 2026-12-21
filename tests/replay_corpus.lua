@@ -44,8 +44,9 @@ end
 --   total / counts = { block, rewrite, pass } / reasons = { [reasonKey] = n }
 --   matches —— 重放判定与记录里 verdict 一致的条数
 --   verdicts —— 每条 { index, replay, reason, recorded, recordedReason }
--- opts.condenseEnabled：重放档案的「精简重复内容」取值（默认 false，即存档默认档）。
--- 语料没记捕获时的设置快照，拿精简类记录做回归对比时用它对齐捕获侧的开关状态。
+-- opts.condenseEnabled：重放档案的「精简重复内容」取值（不传时用 Core/Storage 的存档默认档，
+-- 当前默认开启）。语料没记捕获时的设置快照，捕获侧开关状态与当前默认不一致时（如精简
+-- 默认还关闭时期导出的旧语料）用它对齐。
 function M.Replay(records, opts)
     -- stub 游戏环境（与 tests/test_chathook.lua 同一套口径），结束后逐项还原。
     -- 注意 saved[name] = nil 不会存进表（pairs 遍历不到），所以要单独记下名字列表。

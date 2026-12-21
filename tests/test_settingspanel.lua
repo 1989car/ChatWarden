@@ -10,13 +10,14 @@ chunk("ChatWarden", ns)
 local SettingsPanel = H.loadModuleWithNS("API/SettingsPanel.lua", ns)
 
 local function testMinutesBelowHour()
-    H.assertEqual(SettingsPanel.FormatHalfLifeText(30), "30 分钟", "默认值 30 显示分钟")
+    H.assertEqual(SettingsPanel.FormatHalfLifeText(30), "30 分钟", "非整小时分钟值显示分钟")
     H.assertEqual(SettingsPanel.FormatHalfLifeText(1), "1 分钟", "最小值 1 显示分钟")
     H.assertEqual(SettingsPanel.FormatHalfLifeText(59), "59 分钟", "不足一小时保持分钟")
 end
 
 local function testWholeHours()
     H.assertEqual(SettingsPanel.FormatHalfLifeText(60), "1 小时", "60 分钟显示 1 小时")
+    H.assertEqual(SettingsPanel.FormatHalfLifeText(360), "6 小时", "默认值 360 分钟显示 6 小时")
     H.assertEqual(SettingsPanel.FormatHalfLifeText(4320), "3 天", "4320 分钟（3 天档）显示 3 天")
     H.assertEqual(SettingsPanel.FormatHalfLifeText(720), "12 小时", "720 分钟显示 12 小时")
 end
@@ -66,7 +67,8 @@ end
 
 local function testMinutesToPosition()
     H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(1), 1, "1 分钟 → 第 1 档")
-    H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(30), 30, "默认 30 分钟 → 第 30 档")
+    H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(30), 30, "30 分钟 → 第 30 档")
+    H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(360), 65, "默认 6 小时 → 第 65 档")
     H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(60), 60, "60 分钟 → 第 60 档")
     H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(120), 61, "120 分钟 → 第 61 档")
     H.assertEqual(SettingsPanel.HalfLifeMinutesToPosition(1440), 83, "24 小时 → 第 83 档")

@@ -65,7 +65,7 @@ local DEFAULT_CHANNEL_FLAGS = {
     custom = true,       -- 自定义频道
     say = true,          -- 说
     yell = true,         -- 喊
-    whisper = true,      -- 密语
+    whisper = false,     -- 密语默认不检查
 }
 
 local DEFAULT_SETTINGS = {
@@ -74,11 +74,11 @@ local DEFAULT_SETTINGS = {
     scoreEnabled = true,
     filteredTabEnabled = true,
     threshold = 20,
-    halfLifeMinutes = 30,
+    halfLifeMinutes = 360,   -- 6 小时
     exemptFriends = true,
-    logLimit = 200,
+    logLimit = 500,
     minIntervalSamePlayer = 3,
-    condenseEnabled = false,
+    condenseEnabled = true,
     -- 原始聊天语料记录（调试用，见 API/RawLog.lua）：默认关。
     rawLogEnabled = false,
     -- 小地图按钮在小地图圆环上的角度（度，0 = 右侧，逆时针增大）。拖动时写回。
@@ -470,7 +470,7 @@ function Storage.MergeLegacyScores(db, pid, fullName, now, halfLifeMinutes)
     local engine = addonNS.ScoreEngine.New()
     addonNS.ScoreEngine.SetConfig(engine, {
         threshold = 0,
-        halfLifeMinutes = halfLifeMinutes or 30,
+        halfLifeMinutes = halfLifeMinutes or 360,
     })
     local merged = 0
     for _, legacyKey in ipairs(pending) do

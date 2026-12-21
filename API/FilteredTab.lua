@@ -130,7 +130,7 @@ end
 local function backfill(target)
     local current = db()
     local log = current.filteredLog
-    local limit = current.settings.logLimit or 200
+    local limit = current.settings.logLimit or 500
     local first = #log - limit + 1
     if first < 1 then
         first = 1
@@ -181,7 +181,7 @@ function FilteredTab.Ensure()
 
     -- 显示条数与存档上限一致，否则回填的记录会被窗口自己的默认条数截断
     if frame.SetMaxLines then
-        frame:SetMaxLines(db().settings.logLimit or 200)
+        frame:SetMaxLines(db().settings.logLimit or 500)
     end
 
     backfill(frame)
@@ -203,7 +203,7 @@ function FilteredTab.Write(decision)
 
     local now = ns.ChatHook.Now()
     local timeText = formatTime()
-    local limit = current.settings.logLimit or 200
+    local limit = current.settings.logLimit or 500
     local target = FilteredTab.Ensure()
 
     -- 发送者的 GUID：玩家键本身就是 GUID 时直接取到，

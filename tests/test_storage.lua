@@ -19,9 +19,10 @@ local function testDefaultsAreFilled()
     H.assertEqual(db.settings.scoreEnabled, true, "自动评分默认启用")
     H.assertEqual(db.settings.filteredTabEnabled, true, "过滤信息 tab 默认启用")
     H.assertEqual(db.settings.threshold, 20, "屏蔽阈值默认 20")
-    H.assertEqual(db.settings.halfLifeMinutes, 30, "半衰期默认 30 分钟")
+    H.assertEqual(db.settings.halfLifeMinutes, 360, "半衰期默认 6 小时")
     H.assertEqual(db.settings.exemptFriends, true, "默认豁免好友与队友")
-    H.assertEqual(db.settings.logLimit, 200, "过滤记录上限默认 200")
+    H.assertEqual(db.settings.logLimit, 500, "过滤记录上限默认 500")
+    H.assertFalse(db.settings.channels.whisper, "密语频道默认不检查")
     H.assertNil(db.settings.keywordCountsAsScore, "已删除的开关不应留在存档里")
     H.assertEqual(db.version, Storage.CURRENT_VERSION, "版本号应写入")
 end
@@ -310,7 +311,7 @@ local function testBehaviorSettingsHaveDefaults()
     local db = {}
     Storage.EnsureDefaults(db)
     H.assertEqual(db.settings.minIntervalSamePlayer, 3, "同玩家最小间隔默认 3 秒")
-    H.assertEqual(db.settings.condenseEnabled, false, "精简默认关闭")
+    H.assertEqual(db.settings.condenseEnabled, true, "精简默认开启")
 end
 
 local function testBehaviorSettingsAreIdempotent()

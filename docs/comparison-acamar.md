@@ -35,7 +35,7 @@ ChatWarden 在功能覆盖、单条消息性能、架构可测性与工程质量
 | 关键词系统 | 有：内置 7 条 + 用户可编辑，含「包含 / 整词」两种模式与 UTF-8 中文词边界 | **完全没有**，全仓库无关键词相关代码 |
 | 硬性重复规则 | 同一玩家 10 秒内同文本，第 2 条直接拦（`API/ChatHook.lua:383-423`） | 依赖画像统计，没有固定时间窗的硬规则 |
 | 评分信号 | 5 类：重复内容、变体内容、刷屏速率、链接、周期刷屏（`Core/ScoreEngine.lua`） | 6 张查表信号：bot、小时速率、总速率、链接、图标、相似刷屏（`Modules/FilterProcessor.lua:1272-1558`） |
-| 分数衰减 | 半衰期衰减，默认 30 分钟，可配 1 分钟–14 天（`Core/ScoreEngine.lua:254-274`） | 靠 `feature_score_keep_time` 的分值保留期做迟滞（`Modules/FilterProcessor.lua:1248-1269`） |
+| 分数衰减 | 半衰期衰减，默认 6 小时，可配 1 分钟–14 天（`Core/ScoreEngine.lua:254-274`） | 靠 `feature_score_keep_time` 的分值保留期做迟滞（`Modules/FilterProcessor.lua:1248-1269`） |
 | 好友豁免 | 好友 + 公会成员 + 队伍 / 团队全员自动豁免（`API/ChatHook.lua:88-102`） | 仅好友（`IsFriend`），公会与团队成员不豁免 |
 | 黑名单 / 白名单 | 两者都只认同一个玩家：GUID 优先，拿不到 GUID 时退回「小写完整名」，不跨 realm、不跨改名 | 有；`AcamarAPIHelper.IsBlock` 收 GUID、`IsBL` 收短名，两者键空间不一致 |
 | 最小间隔限制 | 无 | 有：同玩家 / 同消息最小间隔（`Modules/FilterProcessor.lua:823-860`），默认关闭 |

@@ -193,8 +193,10 @@ local function registerChannelToggle(categoryTbl, key, label)
     local function SetValue(newValue)
         db().settings.channels[key] = newValue and true or false
     end
+    -- 重置按钮用的默认值从 Storage 取，不写死：频道默认值改动时这里自动跟随
+    local defaultValue = ns.Storage.CopyDefaults().settings.channels[key] and true or false
     local setting = Settings.RegisterProxySetting(categoryTbl, "CHATWARDEN_CHANNEL_" .. key,
-        Settings.VarType.Boolean, label, true, GetValue, SetValue)
+        Settings.VarType.Boolean, label, defaultValue, GetValue, SetValue)
     Settings.CreateCheckbox(categoryTbl, setting)
     return setting
 end
@@ -714,27 +716,29 @@ function SettingsPanel.Register()
     category = Settings.RegisterVerticalLayoutCategory(L.ADDON_NAME)
 
     -- 常规项直接注册在父分类上：点击「ChatWarden」显示的就是这些开关与滑块。
+    -- 注册时传入的默认值只喂给暴雪设置界面的「默认设置」重置按钮，
+    -- 必须与 Core/Storage.lua 的 DEFAULT_SETTINGS / DEFAULT_CHANNEL_FLAGS 保持一致。
     registerToggle(category, "enabled", L.TOGGLE_ENABLED, L.TOGGLE_ENABLED_TOOLTIP, true)
     registerToggle(category, "keywordEnabled", L.TOGGLE_KEYWORD, L.TOGGLE_KEYWORD_TOOLTIP, true)
     registerToggle(category, "scoreEnabled", L.TOGGLE_SCORE, L.TOGGLE_SCORE_TOOLTIP, true)
     registerToggle(category, "filteredTabEnabled", L.TOGGLE_FILTERED_TAB, L.TOGGLE_FILTERED_TAB_TOOLTIP, true)
     registerToggle(category, "exemptFriends", L.TOGGLE_EXEMPT_FRIENDS, L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP, true)
-    registerToggle(category, "condenseEnabled", L.TOGGLE_CONDENSE, L.TOGGLE_CONDENSE_TOOLTIP, false)
+    registerToggle(category, "condenseEnabled", L.TOGGLE_CONDENSE, L.TOGGLE_CONDENSE_TOOLTIP, true)
     registerToggle(category, "rawLogEnabled", L.TOGGLE_RAWLOG, L.TOGGLE_RAWLOG_TOOLTIP, false)
 
     registerSlider(category, "threshold", L.SLIDER_THRESHOLD, L.SLIDER_THRESHOLD_TOOLTIP, 5, 50, 1, 20,
         sliderValueFormatter(L.SLIDER_VALUE_THRESHOLD))
-    -- 半衰期：底层滑块走档位号（1..85），存储值始终是分钟数。
+    -- 半衰期：底层滑块走档位号（1..96），存储值始终是分钟数。
     -- 两端静态标签 Label.Min/Max = 4/5；右值 formatter 把档位换算回分钟再格式化。
     registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP,
-        1, #HALF_LIFE_STOPS, 1, SettingsPanel.HalfLifeMinutesToPosition(30),
+        1, #HALF_LIFE_STOPS, 1, SettingsPanel.HalfLifeMinutesToPosition(360),
         function(position)
             return SettingsPanel.FormatHalfLifeText(SettingsPanel.HalfLifePositionToMinutes(position))
         end,
         SettingsPanel.HalfLifePositionToMinutes,
         SettingsPanel.HalfLifeMinutesToPosition,
         { [4] = "1 分钟", [5] = "14 天" })
-    registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 200,
+    registerSlider(category, "logLimit", L.SLIDER_LOG_LIMIT, L.SLIDER_LOG_LIMIT_TOOLTIP, 50, 500, 10, 500,
         sliderValueFormatter(L.SLIDER_VALUE_LOG_LIMIT))
     registerSlider(category, "minIntervalSamePlayer", L.SLIDER_MIN_INTERVAL, L.SLIDER_MIN_INTERVAL_TOOLTIP,
         0, 60, 1, 3, sliderValueFormatter(L.SLIDER_VALUE_MIN_INTERVAL))
