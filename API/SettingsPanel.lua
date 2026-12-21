@@ -186,6 +186,14 @@ local function registerSlider(categoryTbl, key, label, tooltip, minValue, maxVal
     return setting
 end
 
+-- 频道开关的重置默认值，从 Storage 取，不写死：频道默认值改动时这里自动跟随。
+-- 独立成函数是因为离线测试覆盖不到 Register 本体（需要游戏 API），
+-- 而 CopyDefaults 返回的就是 settings 内容表本身，不包 .settings 一层——
+-- 这层形状曾在真机上炸过（attempt to index field 'settings'），离线断言锁住它。
+function SettingsPanel.ChannelDefault(key)
+    return ns.Storage.CopyDefaults().channels[key] and true or false
+end
+
 local function registerChannelToggle(categoryTbl, key, label)
     local function GetValue()
         return db().settings.channels[key] and true or false
@@ -193,10 +201,8 @@ local function registerChannelToggle(categoryTbl, key, label)
     local function SetValue(newValue)
         db().settings.channels[key] = newValue and true or false
     end
-    -- 重置按钮用的默认值从 Storage 取，不写死：频道默认值改动时这里自动跟随
-    local defaultValue = ns.Storage.CopyDefaults().settings.channels[key] and true or false
     local setting = Settings.RegisterProxySetting(categoryTbl, "CHATWARDEN_CHANNEL_" .. key,
-        Settings.VarType.Boolean, label, defaultValue, GetValue, SetValue)
+        Settings.VarType.Boolean, label, SettingsPanel.ChannelDefault(key), GetValue, SetValue)
     Settings.CreateCheckbox(categoryTbl, setting)
     return setting
 end

@@ -6,6 +6,8 @@ local ns = {}
 -- Locale.lua 没有 return，靠内部把表挂到 ns 上
 local chunk = assert(loadfile("API/Locale.lua"))
 chunk("ChatWarden", ns)
+-- ChannelDefault 走 Storage.CopyDefaults：把 Storage 一起挂进 ns
+ns.Storage = H.loadModule("Core/Storage.lua")
 
 local SettingsPanel = H.loadModuleWithNS("API/SettingsPanel.lua", ns)
 
@@ -105,6 +107,19 @@ local function testPositionClampAndFloats()
     H.assertEqual(SettingsPanel.HalfLifePositionToMinutes(nil), 1, "nil 兜底第 1 档")
 end
 
+-- ---------- 频道开关的重置默认值 ----------
+
+local function testChannelDefaults()
+    -- CopyDefaults 返回 settings 内容表本身，不包 .settings 一层：
+    -- 这层形状曾在真机上炸过（attempt to index field 'settings'），离线锁住取值路径
+    H.assertEqual(SettingsPanel.ChannelDefault("general"), true, "综合频道重置默认开")
+    H.assertEqual(SettingsPanel.ChannelDefault("zone"), true, "其它区域频道重置默认开")
+    H.assertEqual(SettingsPanel.ChannelDefault("custom"), true, "自定义频道重置默认开")
+    H.assertEqual(SettingsPanel.ChannelDefault("say"), true, "说重置默认开")
+    H.assertEqual(SettingsPanel.ChannelDefault("yell"), true, "喊重置默认开")
+    H.assertEqual(SettingsPanel.ChannelDefault("whisper"), false, "密语重置默认关")
+end
+
 testMinutesBelowHour()
 testWholeHours()
 testNonWholeHoursStayMinutes()
@@ -116,5 +131,6 @@ testMinutesToPosition()
 testMappingSnapsOffGridValues()
 testPositionMappingRoundTrip()
 testPositionClampAndFloats()
+testChannelDefaults()
 
 print("PASS: test_settingspanel")
