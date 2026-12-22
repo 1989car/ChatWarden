@@ -78,57 +78,18 @@ local function sliderValueFormatter(format)
     end
 end
 
--- 半衰期的统一显示：整小时以小时计（7200 → 「120 小时」），其余分钟（30 → 「30 分钟」），
--- 整天以天计（1440 → 「1 天」）。滑块与 /cwz status 共用这一份，量程上限 14 天。
+-- 半衰期档位与显示是评分域概念，收在 Core/HalfLife.lua；
+-- 这里只保留委托，兼容既有调用方（含离线测试）。
 function SettingsPanel.FormatHalfLifeText(value)
-    local minutes = math.floor((tonumber(value) or 0) + 0.5)
-    if minutes >= 1440 and minutes % 1440 == 0 then
-        return string.format(L.SLIDER_VALUE_HALF_LIFE_DAYS, minutes / 1440)
-    end
-    if minutes >= 60 and minutes % 60 == 0 then
-        return string.format(L.SLIDER_VALUE_HALF_LIFE_HOURS, minutes / 60)
-    end
-    return string.format(L.SLIDER_VALUE_HALF_LIFE, minutes)
+    return ns.HalfLife.Format(value, L)
 end
 
--- ---------- 半衰期滑块的非均匀档位 ----------
--- 原生滑块只支持均匀步进，这里走「档位」映射：底层滑块范围 1..#HALF_LIFE_STOPS、
--- 步进 1（模板 obeyStepOnDrag=true，拖动自动吸附档位），GetValue/SetValue 在
--- 档位号与真实分钟数之间转换。调节节奏：1 小时内每档 1 分钟，
--- 1–24 小时每档 1 小时，再往上每档 1 天（上限 14 天 = 20160 分钟）。
-local HALF_LIFE_STOPS = {}
-for minutes = 1, 60 do
-    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = minutes
-end
-for hours = 2, 24 do
-    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = hours * 60
-end
-for days = 2, 14 do
-    HALF_LIFE_STOPS[#HALF_LIFE_STOPS + 1] = days * 1440
-end
-
--- 存储的分钟数 → 滑块档位号。取最近档位；同为最近时取较大一档（四舍五入口径）。
--- 旧档位之外的历史存档值（如 90 分钟）会在下次拖动时吸附到最近档位。
 function SettingsPanel.HalfLifeMinutesToPosition(minutes)
-    minutes = math.floor((tonumber(minutes) or 0) + 0.5)
-    local best = 1
-    for index = 1, #HALF_LIFE_STOPS do
-        if math.abs(HALF_LIFE_STOPS[index] - minutes) <= math.abs(HALF_LIFE_STOPS[best] - minutes) then
-            best = index
-        end
-    end
-    return best
+    return ns.HalfLife.MinutesToPosition(minutes)
 end
 
--- 滑块档位号 → 存储的分钟数。拖动可能给出小数，先取整再夹回范围。
 function SettingsPanel.HalfLifePositionToMinutes(position)
-    local index = math.floor((tonumber(position) or 1) + 0.5)
-    if index < 1 then
-        index = 1
-    elseif index > #HALF_LIFE_STOPS then
-        index = #HALF_LIFE_STOPS
-    end
-    return HALF_LIFE_STOPS[index]
+    return ns.HalfLife.PositionToMinutes(position)
 end
 
 -- formatValue：滑块右侧的数值格式化（收滑块原始值）。
@@ -723,7 +684,7 @@ function SettingsPanel.Register()
     -- 半衰期：底层滑块走档位号（1..96），存储值始终是分钟数。
     -- 两端静态标签 Label.Min/Max = 4/5；右值 formatter 把档位换算回分钟再格式化。
     registerSlider(category, "halfLifeMinutes", L.SLIDER_HALF_LIFE, L.SLIDER_HALF_LIFE_TOOLTIP,
-        1, #HALF_LIFE_STOPS, 1, SettingsPanel.HalfLifeMinutesToPosition(360),
+        1, #ns.HalfLife.STOPS, 1, SettingsPanel.HalfLifeMinutesToPosition(360),
         function(position)
             return SettingsPanel.FormatHalfLifeText(SettingsPanel.HalfLifePositionToMinutes(position))
         end,
@@ -882,114 +843,89 @@ local function rebuildScores(current)
     finishRows(list, #rows, L.LIST_EMPTY_SCORES)
 end
 
-local function rebuildBlacklist(current)
-    local list = SettingsPanel.blacklistList
-    if not list then
-        list = createScrollList(SettingsPanel.blacklistFrame, "ChatWardenBlacklistList")
-        list.addButton:SetText(L.BUTTON_ADD)
-        list.hint:SetText(L.INPUT_PLACEHOLDER_PLAYER)
+-- 黑名单与白名单同规则：只认精确身份（ResolveInput + AddPlayer），
+-- 两份列表的差异只剩存档字段、挂载框架与文案，收敛成一张规格表驱动。
+-- 关键词与评分列表逻辑差异大（词条写入走 Storage.SetKeyword、评分列表无输入框
+-- 且多一个黑名单动作），保留各自的 rebuild 函数，不强行并入。
+local PLAYER_LIST_SPECS = {
+    blacklist = {
+        field = "blacklist",
+        frame = function() return SettingsPanel.blacklistFrame end,
+        listKey = "blacklistList",
+        template = "ChatWardenBlacklistList",
+        inputHint = L.INPUT_PLACEHOLDER_PLAYER,
+        emptyText = L.LIST_EMPTY_BLACKLIST,
+    },
+    whitelist = {
+        field = "whitelist",
+        frame = function() return SettingsPanel.whitelistFrame end,
+        listKey = "whitelistList",
+        template = "ChatWardenWhitelistList",
+        inputHint = L.INPUT_WHITELIST_HINT,
+        emptyText = L.LIST_EMPTY_WHITELIST,
+    },
+}
 
-        local function addPlayer()
-            local text = list.editBox:GetText()
-            if type(text) ~= "string" or text == "" then
-                return
-            end
-            local value = db()
-            local pid, displayName, err = ns.ListEditor.ResolveInput(value, text)
-            if not pid then
-                -- 名单只按精确身份命中：定位不到具体角色时宁可不加，
-                -- 也不要加一条「可能命中很多人」的条目。
-                if err == "ambiguous" then
-                    list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
-                else
-                    list.hint:SetText(L.INPUT_PLAYER_UNRESOLVED)
+local function makePlayerListRebuild(spec)
+    return function(current)
+        local list = SettingsPanel[spec.listKey]
+        if not list then
+            list = createScrollList(spec.frame(), spec.template)
+            list.addButton:SetText(L.BUTTON_ADD)
+            list.hint:SetText(spec.inputHint)
+
+            local function addPlayer()
+                local text = list.editBox:GetText()
+                if type(text) ~= "string" or text == "" then
+                    return
                 end
-                return
+                local value = db()
+                local pid, displayName, err = ns.ListEditor.ResolveInput(value, text)
+                if not pid then
+                    -- 名单只按精确身份命中：定位不到具体角色时宁可不加，
+                    -- 也不要加一条「可能命中很多人」的条目。
+                    if err == "ambiguous" then
+                        list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
+                    else
+                        list.hint:SetText(L.INPUT_PLAYER_UNRESOLVED)
+                    end
+                    return
+                end
+                ns.ListEditor.AddPlayer(value, spec.field, pid, displayName, ns.ChatHook.Now())
+                list.editBox:SetText("")
+                list.hint:SetText(spec.inputHint)
+                SettingsPanel.RebuildLists()
             end
-            ns.ListEditor.AddPlayer(value, "blacklist", pid, displayName, ns.ChatHook.Now())
-            list.editBox:SetText("")
-            list.hint:SetText(L.INPUT_PLACEHOLDER_PLAYER)
-            SettingsPanel.RebuildLists()
+            list.addButton:SetScript("OnClick", addPlayer)
+            list.editBox:SetScript("OnEnterPressed", function()
+                addPlayer()
+            end)
+            SettingsPanel[spec.listKey] = list
         end
-        list.addButton:SetScript("OnClick", addPlayer)
-        list.editBox:SetScript("OnEnterPressed", function()
-            addPlayer()
-        end)
-        SettingsPanel.blacklistList = list
-    end
 
-    local entries = ns.Blacklist.New(current.blacklist):List()
-    local rows = {}
-    for _, entry in ipairs(entries) do
-        -- 右侧说明这条记录绑定的是身份（GUID）还是仅仅一个名字。
-        rows[#rows + 1] = {
-            text = entry.fullName or entry.name,
-            rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
-            actions = {
-                remove = function()
-                    ns.ListEditor.RemovePlayer(db(), "blacklist", entry.key)
-                    SettingsPanel.RebuildLists()
-                end,
-            },
-        }
+        local entries = ns.Blacklist.New(current[spec.field] or {}):List()
+        local rows = {}
+        for _, entry in ipairs(entries) do
+            -- 右侧说明这条记录绑定的是身份（GUID）还是仅仅一个名字。
+            rows[#rows + 1] = {
+                text = entry.fullName or entry.name,
+                rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
+                actions = {
+                    remove = function()
+                        ns.ListEditor.RemovePlayer(db(), spec.field, entry.key)
+                        SettingsPanel.RebuildLists()
+                    end,
+                },
+            }
+        end
+        renderRows(list, rows)
+        finishRows(list, #rows, spec.emptyText)
     end
-    renderRows(list, rows)
-    finishRows(list, #rows, L.LIST_EMPTY_BLACKLIST)
 end
 
--- 白名单与黑名单同规则：只认精确身份。
--- 列表里同时显示显示名与身份类型，让用户一眼看出这条记录认的是谁。
-local function rebuildWhitelist(current)
-    local list = SettingsPanel.whitelistList
-    if not list then
-        list = createScrollList(SettingsPanel.whitelistFrame, "ChatWardenWhitelistList")
-        list.addButton:SetText(L.BUTTON_ADD)
-        list.hint:SetText(L.INPUT_WHITELIST_HINT)
-
-        local function addPlayer()
-            local text = list.editBox:GetText()
-            if type(text) ~= "string" or text == "" then
-                return
-            end
-            local value = db()
-            local pid, displayName, err = ns.ListEditor.ResolveInput(value, text)
-            if not pid then
-                if err == "ambiguous" then
-                    list.hint:SetText(L.INPUT_PLAYER_AMBIGUOUS)
-                else
-                    list.hint:SetText(L.INPUT_PLAYER_UNRESOLVED)
-                end
-                return
-            end
-            ns.ListEditor.AddPlayer(value, "whitelist", pid, displayName, ns.ChatHook.Now())
-            list.editBox:SetText("")
-            list.hint:SetText(L.INPUT_WHITELIST_HINT)
-            SettingsPanel.RebuildLists()
-        end
-        list.addButton:SetScript("OnClick", addPlayer)
-        list.editBox:SetScript("OnEnterPressed", function()
-            addPlayer()
-        end)
-        SettingsPanel.whitelistList = list
-    end
-
-    local entries = ns.Blacklist.New(current.whitelist or {}):List()
-    local rows = {}
-    for _, entry in ipairs(entries) do
-        rows[#rows + 1] = {
-            text = entry.fullName or entry.name,
-            rightText = entry.guid and L.LIST_IDENTITY_BOUND or L.LIST_IDENTITY_NAME,
-            actions = {
-                remove = function()
-                    ns.ListEditor.RemovePlayer(db(), "whitelist", entry.key)
-                    SettingsPanel.RebuildLists()
-                end,
-            },
-        }
-    end
-    renderRows(list, rows)
-    finishRows(list, #rows, L.LIST_EMPTY_WHITELIST)
-end
+local rebuildBlacklist = makePlayerListRebuild(PLAYER_LIST_SPECS.blacklist)
+-- 白名单与黑名单共用同一段重建逻辑，只换规格表
+local rebuildWhitelist = makePlayerListRebuild(PLAYER_LIST_SPECS.whitelist)
 
 function SettingsPanel.RebuildLists()
     if not SettingsPanel.keywordFrame then

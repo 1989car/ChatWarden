@@ -60,6 +60,7 @@ ns.SlashCommand = pickSlashCommand()
 ns.Storage = ns.Storage or {}
 ns.SecretGuard = ns.SecretGuard or {}
 ns.KeywordFilter = ns.KeywordFilter or {}
+ns.HalfLife = ns.HalfLife or {}
 ns.ScoreEngine = ns.ScoreEngine or {}
 ns.Behavior = ns.Behavior or {}
 ns.Policy = ns.Policy or {}
@@ -154,7 +155,7 @@ local function printStatus()
     printToPlayer(string.format("启用=%s 关键词=%s 评分=%s 过滤tab=%s 阈值=%d 半衰期=%s",
         tostring(settings.enabled), tostring(settings.keywordEnabled),
         tostring(settings.scoreEnabled), tostring(settings.filteredTabEnabled),
-        settings.threshold, ns.SettingsPanel.FormatHalfLifeText(settings.halfLifeMinutes)))
+        settings.threshold, ns.HalfLife.Format(settings.halfLifeMinutes, ns.Locale)))
     -- 机密值计数：过图读图等受限状态收到的消息客户端不给内容，插件只能放行。
     -- 这两个数字用来解释「刚才那几条刷屏为什么没被拦/没被精简」。
     if ns.ChatHook.SecretStats then

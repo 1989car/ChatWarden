@@ -10,6 +10,7 @@ Core\SecretGuard.lua
 Core\Storage.lua
 Core\KeywordFilter.lua
 Core\ScoreEngine.lua
+Core\HalfLife.lua
 Core\Behavior.lua
 Core\Policy.lua
 Core\Blacklist.lua
