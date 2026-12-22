@@ -27,7 +27,7 @@ L.TOGGLE_EXEMPT_FRIENDS_TOOLTIP = "好友、公会成员、队伍与团队成员
 L.TOGGLE_CONDENSE = "精简重复内容"
 L.TOGGLE_CONDENSE_TOOLTIP = "把整段重复的发言压缩成一行摘要。只影响公共频道与喊话。"
 L.TOGGLE_RAWLOG = "记录原始聊天语料"
-L.TOGGLE_RAWLOG_TOOLTIP = "调试用：把最近的聊天消息（原始载荷与当时的判定结果）存进存档，最多 1000 条，登出或 /reload 时写入存档文件。用仓库里的 tests/export_corpus.lua 可导出成测试语料。"
+L.TOGGLE_RAWLOG_TOOLTIP = "调试用：把最近的聊天消息（原始载荷与当时的判定结果）存进存档，最多 5000 条，登出或 /reload 时写入存档文件。用仓库里的 tests/export_corpus.lua 可导出成测试语料。"
 
 L.SLIDER_THRESHOLD = "屏蔽阈值"
 L.SLIDER_THRESHOLD_TOOLTIP = "玩家分值达到该值后被屏蔽。"

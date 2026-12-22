@@ -270,7 +270,7 @@ tests/              离线断言（tests/run.lua 入口）</code></pre>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">语料捕获（调试开关，默认关）</span><span class="tag pass">关闭则零写入</span>
       <div class="f">ns.RawLog.Begin(db, event, now, capturePayloadArgs(arg1..arg14))</div>
-      <div><code>rawLogEnabled</code> 开启时，第一帧把 14 个载荷参数逐字段过 <code>canaccessvalue</code> 后存进存档环形缓冲 <code>db.rawLog</code>（最多 1000 条，旧的先挤出），判定完成后 <code>RawLog.Complete</code> 补记拦截 / 精简改写 / 放行与原因。机密值字段一律不入缓冲——缓冲会随 SavedVariables 写盘。受限身份路径同样捕获，但只存确认可读的字段并带 <code>restricted</code> 标记。用仓库里的 <code>tests/export_corpus.lua</code> 可把缓冲导出成离线测试语料；<code>/cwz rawlog</code> 查看状态、<code>/cwz rawlog clear</code> 清空。</div>
+      <div><code>rawLogEnabled</code> 开启时，第一帧把 14 个载荷参数逐字段过 <code>canaccessvalue</code> 后存进存档环形缓冲 <code>db.rawLog</code>（最多 5000 条，旧的先挤出），判定完成后 <code>RawLog.Complete</code> 补记拦截 / 精简改写 / 放行与原因。机密值字段一律不入缓冲——缓冲会随 SavedVariables 写盘。受限身份路径同样捕获，但只存确认可读的字段并带 <code>restricted</code> 标记。用仓库里的 <code>tests/export_corpus.lua</code> 可把缓冲导出成离线测试语料；<code>/cwz rawlog</code> 查看状态、<code>/cwz rawlog clear</code> 清空。</div>
     </div>
     <div class="arrow">↓</div>
     <div class="step"><span class="t">频道分类</span>
