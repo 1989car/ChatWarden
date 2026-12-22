@@ -26,4 +26,5 @@ API\FilteredTab.lua
 API\ContextMenu.lua
 API\MinimapButton.lua
 API\SettingsPanel.lua
+API\Lifecycle.lua
 ChatWarden.lua

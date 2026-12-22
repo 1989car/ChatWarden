@@ -42,26 +42,10 @@ end
 
 -- ---------- 垂直布局的代理设置 ----------
 
--- 应用「启用插件」开关：写存档 + 启停聊天过滤器 + 同步小地图按钮颜色。
+-- 应用「启用插件」开关：实际生效统一走 Lifecycle.SetRunning（见 API/Lifecycle.lua）。
 -- 设置面板的复选框与小地图左键共用这一个入口，保证两条路径行为一致。
 function SettingsPanel.SetEnabled(newValue)
-    local value = db()
-    value.settings.enabled = newValue and true or false
-    if value.settings.enabled then
-        ns.ChatHook.Enable()
-        -- 看门狗与过滤器同开同关：插件停用时回调不来是正常状态
-        if ns.PipelineWatchdog then
-            ns.PipelineWatchdog.Start()
-        end
-    else
-        ns.ChatHook.Disable()
-        if ns.PipelineWatchdog then
-            ns.PipelineWatchdog.Stop()
-        end
-    end
-    if ns.MinimapButton then
-        ns.MinimapButton.Refresh()
-    end
+    return ns.Lifecycle.SetRunning(newValue)
 end
 
 -- 值存放在 db.settings 的指定键上

@@ -34,6 +34,7 @@ tests/              离线断言
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
 | `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |
 | `API/SettingsPanel.lua` | 设置分类（常规项挂在父分类上）、五个子分类与四个列表编辑器（关键词 / 自动评分 / 黑名单 / 白名单） |
+| `API/Lifecycle.lua` | 启停协调唯一入口 `SetRunning(bool)`：写 `settings.enabled`、启停 `ChatHook` 与 `PipelineWatchdog`（同开同关）、刷新小地图图标色。设置面板复选框、小地图左键与引导期三条路径都走它，触发方只负责决定开关值 |
 
 `Core/` 中不得出现 `CreateFrame`、`GetTime`、`time(`、`C_` 前缀、`Settings`、`FCF_`、`EventRegistry` 等游戏标识符，也不使用 `os.time`、`io`、`require`。
 

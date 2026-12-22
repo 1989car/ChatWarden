@@ -8,6 +8,8 @@ local chunk = assert(loadfile("API/Locale.lua"))
 chunk("ChatWarden", ns)
 -- ChannelDefault 走 Storage.CopyDefaults：把 Storage 一起挂进 ns
 ns.Storage = H.loadModule("Core/Storage.lua")
+-- SetEnabled 委托给 Lifecycle.SetRunning；本测试不触达启停链路，装一个计数桩即可
+ns.Lifecycle = { SetRunning = function() return true end }
 
 local SettingsPanel = H.loadModuleWithNS("API/SettingsPanel.lua", ns)
 

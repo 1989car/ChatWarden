@@ -119,6 +119,7 @@ local ns = {
 
 H.loadModuleWithNS("API/Locale.lua", ns)
 H.loadModuleWithNS("API/MinimapButton.lua", ns)
+H.loadModuleWithNS("API/Lifecycle.lua", ns)
 H.loadModuleWithNS("API/SettingsPanel.lua", ns)
 
 -- 真实 SettingsPanel.Open（走 Settings API）在加载时覆盖了上面的桩。

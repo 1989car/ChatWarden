@@ -138,12 +138,8 @@ local function onAddonLoaded()
     end
 
     if db.settings.enabled then
-        ns.ChatHook.Enable()
-        -- 管线看门狗：过滤回调被客户端静默跳过（聊天锁定卡死）时给出提示。
-        -- 与过滤器同开同关：插件停用时回调不来是正常状态，看门狗必须休眠。
-        if ns.PipelineWatchdog then
-            ns.PipelineWatchdog.Start()
-        end
+        -- 引导启停也走统一入口：过滤器、看门狗、小地图色一次到位
+        ns.Lifecycle.SetRunning(true)
     end
 end
 

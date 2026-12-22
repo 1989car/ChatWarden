@@ -24,6 +24,7 @@ local TEST_FILES = {
     "tests.test_filteredinfo",
     "tests.test_settingspanel",
     "tests.test_minimapbutton",
+    "tests.test_lifecycle",
 }
 
 for _, name in ipairs(TEST_FILES) do

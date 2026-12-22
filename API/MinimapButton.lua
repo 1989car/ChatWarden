@@ -164,7 +164,8 @@ local function onClick(frame, mouseButton)
         return
     end
     if mouseButton == "LeftButton" then
-        ns.SettingsPanel.SetEnabled(not db().settings.enabled)
+        -- 启停统一走 Lifecycle：这里只决定新开关值并打印结果
+        ns.Lifecycle.SetRunning(not db().settings.enabled)
         if db().settings.enabled then
             printToPlayer(L.MINIMAP_TOGGLED_ON)
         else
