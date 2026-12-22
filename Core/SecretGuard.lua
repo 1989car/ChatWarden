@@ -51,4 +51,11 @@ function SecretGuard.AccessibleString(value)
     return nil
 end
 
+-- 游戏内挂到插件私有表供 API 层取用（.toc 加载丢弃返回值，必须显式挂载）。
+-- 离线测试 loadModule 无参调用，addonNS 为 nil，靠返回值接线。
+local _, addonNS = ...
+if addonNS then
+    addonNS.SecretGuard = SecretGuard
+end
+
 return SecretGuard
