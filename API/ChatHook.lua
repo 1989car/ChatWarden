@@ -747,6 +747,21 @@ function ChatHook.Enable()
     registered = true
 end
 
+-- 清空本模块的全部记忆化缓存（频道键、评分引擎、机密限制门、心跳）。
+-- 停用过滤器时调用：停用期间状态自然失效，重新启用从干净状态开始；
+-- 也供测试在用例之间复位。缓存本身有各自的失效判断，这里只做显式归零。
+function ChatHook.Reset()
+    lastChannelEvent = nil
+    lastChannelName = nil
+    lastChannelKey = nil
+    cachedEngine = nil
+    cachedEngineThreshold = nil
+    cachedEngineHalfLife = nil
+    restrictionCache = nil
+    restrictionCheckedAt = 0
+    lastInvocation = 0
+end
+
 function ChatHook.Disable()
     if not registered then
         return
@@ -755,10 +770,12 @@ function ChatHook.Disable()
         ChatFrameUtil.RemoveMessageEventFilter(event, onChatEvent)
     end
     registered = false
+    ChatHook.Reset()
 end
 
 -- 离线测试导出：仅供 tests/test_chathook.lua 使用，不属于插件接口。
--- 真机接口只有：Enable / Disable / Now / DedupeKey / PruneRecentMessages / SecretStats
+-- 真机接口只有：Enable / Disable / Reset（清空记忆化缓存，Disable 内部调用）
+-- / Now / DedupeKey / PruneRecentMessages / SecretStats
 -- / LastInvocationAt（管线看门狗取心跳用），ChannelNameFor 是本模块内部用的纯函数。
 -- RefreshRestriction 供测试在改完限制桩后强制刷新暂停门缓存（真机由事件驱动）。
 ChatHook._test = {

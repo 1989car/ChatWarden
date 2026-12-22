@@ -30,7 +30,7 @@ tests/              离线断言
 | `API/ChatPayload.lua` | 聊天载荷适配：机密值保护（`AccessibleGuid`）、发送者规范化（`NormalizeSender`）、好友 / 公会 / 队伍豁免查询、频道上下文判定——ChatHook 里所有触碰游戏 API 与载荷机密值的代码都在这里 |
 | `API/FilterLog.lua` | 过滤日志总线：判定回调注册（`OnDecision`）与一对多分发（`Notify`），单个监听者出错只打印不影响其余 |
 | `API/RawLog.lua` | 原始聊天语料缓冲（调试，`rawLogEnabled` 默认关）：`Begin` 把载荷快照写入存档环形缓冲 `rawLog`（容量 1000，旧的先挤出），`Complete` 补记判定结果；随 SavedVariables 落盘，由 `tests/export_corpus.lua` 导出成离线测试语料、`tests/replay_corpus.lua` 重放回过滤管线做判定级回归 |
-| `API/ChatHook.lua` | 过滤器注册/注销、去重环、统一判定管线（`runPipeline`：频道判定 → 去重 → 语料捕获 → 判定 → 记账/重放，正常身份与受限身份两条路径共用同一骨架、只有判定一步不同——受限身份走 `decideRestricted`，只做文本级关键词与精简）、改写与多聊天框重放；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
+| `API/ChatHook.lua` | 过滤器注册/注销、去重环、统一判定管线（`runPipeline`：频道判定 → 去重 → 语料捕获 → 判定 → 记账/重放，正常身份与受限身份两条路径共用同一骨架、只有判定一步不同——受限身份走 `decideRestricted`，只做文本级关键词与精简）、改写与多聊天框重放；`Reset()` 一次性清空本模块全部记忆化缓存（频道键、评分引擎、机密限制门、心跳），`Disable` 内部调用，启停循环从干净状态开始；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Reset`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
 | `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |

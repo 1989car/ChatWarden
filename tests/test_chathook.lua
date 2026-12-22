@@ -758,3 +758,33 @@ do
     end
     _G.ChatWardenDB = nil
 end
+
+-- Reset / Disable 联动：停用过滤器后本模块记忆化缓存全部归零，
+-- 重新启用从干净状态开始（禁用→启用循环不携带上一段会话的缓存）。
+do
+    local saved = {}
+    local stubbedNames = {}
+    local function stubGlobal(name, value)
+        saved[name] = _G[name]
+        stubbedNames[#stubbedNames + 1] = name
+        _G[name] = value
+    end
+    -- Enable/Disable 只触达注册与限制门框架，不跑回调本体
+    stubGlobal("CreateFrame", function()
+        return { RegisterEvent = function() end, SetScript = function() end }
+    end)
+    stubGlobal("ChatFrameUtil", {
+        AddMessageEventFilter = function() end,
+        RemoveMessageEventFilter = function() end,
+    })
+
+    ChatHook.Enable()
+    ChatHook.Disable()
+    H.assertEqual(ChatHook.LastInvocationAt(), 0, "停用后心跳归零（Disable 内部走 Reset）")
+    ChatHook.Reset() -- 幂等：重复调用不报错
+    H.assertEqual(ChatHook.LastInvocationAt(), 0, "重复 Reset 仍归零")
+
+    for _, name in ipairs(stubbedNames) do
+        _G[name] = saved[name]
+    end
+end

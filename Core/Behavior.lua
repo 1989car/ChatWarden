@@ -312,11 +312,16 @@ function Behavior.Condense(text)
 end
 
 -- 清空全部行为状态（客户端重启即自然清空；供测试与将来的手动重置使用）。
+-- 采样键记忆化（lastSample*）一并清空：它是 Behavior.Sample 的私有缓存，
+-- 不清也能算对（下次比较会重算），但留着就是跨 Reset 的隐藏状态。
 function Behavior.Reset()
     lastAccepted = {}
     lastAcceptedCount = 0
     samples = {}
     sampleGroupCount = 0
+    lastSampleSender = nil
+    lastSampleChannel = nil
+    lastSampleKey = nil
 end
 
 -- 当前追踪的条目数：玩家间隔状态与 (玩家, 频道) 样本分组。
