@@ -16,7 +16,7 @@ local timer = nil
 local hooked = false
 
 local function db()
-    return ns.Storage.ActiveDB()
+    return ns.Storage.GetDB()
 end
 
 -- 立即写盘。SavedVariables 由客户端在登出时自动落盘，

@@ -25,7 +25,7 @@ local DEFAULT_ANGLE = 210
 local button = nil
 
 local function db()
-    return ns.Storage.ActiveDB()
+    return ns.Storage.GetDB()
 end
 
 -- 与 ChatWarden.lua 的 printToPlayer 同款

@@ -78,8 +78,8 @@ local function printToPlayer(text)
 end
 
 local function onAddonLoaded()
-    local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
+    -- 引导期唯一一次全量补默认 + 迁移归一化；此后所有读写直接 GetDB。
+    local db = ns.Storage.ActiveDB()
 
     -- 斜杠命令改名提示：只提示一次
     if not db.settings.slashCommandNotice and ns.Locale and ns.Locale.SLASH_RENAMED_NOTICE then
@@ -152,8 +152,8 @@ EventUtil.ContinueOnAddOnLoaded(ADDON_NAME, onAddonLoaded)
 -- ---------- 斜杠命令 ----------
 
 local function printStatus()
+    -- 引导已完成补默认，这里只读
     local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
     local settings = db.settings
     printToPlayer(string.format("启用=%s 关键词=%s 评分=%s 过滤tab=%s 阈值=%d 半衰期=%s",
         tostring(settings.enabled), tostring(settings.keywordEnabled),
@@ -246,8 +246,8 @@ end
 
 -- 语料记录子命令：无参数显示状态，clear 清空缓冲（见 API/RawLog.lua）
 local function handleRawLog(subCommand)
+    -- 引导已完成补默认；语料写入只动 db.rawLog，不需要全量归一化
     local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
     if subCommand == "clear" then
         ns.RawLog.Clear(db)
         printToPlayer(ns.Locale.SLASH_RAWLOG_CLEARED)
@@ -272,8 +272,8 @@ local function handleSlash(input)
     elseif command == "reset" then
         local rest = string.match(input or "", "^%s*reset%s+(%S+)")
         if rest == "scores" then
+            -- 只清 db.scores，词表与名单不受影响，无需全量归一化
             local db = ns.Storage.GetDB()
-            ns.Storage.EnsureDefaults(db)
             db.scores = {}
             ns.SettingsPanel.RebuildLists()
             printToPlayer(ns.Locale.SLASH_RESET_DONE)

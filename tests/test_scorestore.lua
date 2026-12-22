@@ -25,6 +25,7 @@ local function makeStore(scores, halfLifeMinutes, chatHook)
         PlayerRegistry = PlayerRegistry,
         Storage = {
             ActiveDB = function() return db end,
+            GetDB = function() return db end,
         },
         ChatHook = chatHook or { Now = function() return NOW end },
         FilterLog = H.loadModuleWithNS("API/FilterLog.lua", { Locale = { PLUGIN_ERROR = "错误：%s" } }),

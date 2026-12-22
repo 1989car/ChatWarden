@@ -17,7 +17,7 @@ tests/              离线断言
 | 文件 | 职责 |
 | --- | --- |
 | `Core/SecretGuard.lua` | 机密值守卫：把「受限状态下载荷值可能是机密值」的平台不变量收敛成四个函数——`CanAccess`（值守卫，探针缺失按可读处理、探针抛错按不可读处理）、`CanAccessTable`（表守卫）、`Accessible`（可访问返回原值否则 nil）、`AccessibleString`（可访问非空字符串）。ChatHook / ChatPayload / PipelineWatchdog 的逐字段守卫都从这里取，全局探针 `canaccessvalue` / `canaccesstable` 只在本文件出现 |
-| `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 4`）；`ActiveDB()` = GetDB + EnsureDefaults 一步到位，API 层统一走它；词表写入统一走 `SetKeyword` / `RemoveKeyword`（内置词删除记入 removedBuiltin、版本号自动递增） |
+| `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 4`）；`GetDB()` 保证存档存在，是引导之后所有读写方的取库入口；`ActiveDB()` = GetDB + EnsureDefaults，**仅限引导期**（ADDON_LOADED）调用，负责一次性补默认与迁移归一化；`keywordsVersion` 只在词表内容真的被改动（迁移/内置词注入/SetKeyword/RemoveKeyword）时递增；词表写入统一走 `SetKeyword` / `RemoveKeyword`（内置词删除记入 removedBuiltin、版本号自动递增） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
 | `Core/ScoreEngine.lua` | 五类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
 | `Core/Behavior.lua` | 会话级行为状态：同玩家最小间隔、节奏采样、整段重复文本精简（纯内存，不落存档） |

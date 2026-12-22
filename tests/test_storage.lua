@@ -400,3 +400,23 @@ end
 
 testSetKeywordAddsAndBumpsVersion()
 testRemoveKeywordHandlesBuiltinAndVersion()
+
+-- 版本号语义：「词表内容变了」才递增。重复 EnsureDefaults 是读路径曾经的副作用，
+-- 不应稀释这个语义（热路径据此判断匹配器是否过期）。
+local function testEnsureDefaultsStableKeepsVersion()
+    local db = Storage.EnsureDefaults({})
+    local version = db.keywordsVersion
+    H.assertTrue((version or 0) > 0, "首次初始化应有版本号")
+
+    Storage.EnsureDefaults(db)
+    H.assertEqual(db.keywordsVersion, version, "词表未变时重复 EnsureDefaults 不应递增版本号")
+
+    -- 词表被迁移改动时仍要递增：模拟用户词带残留 action 的旧形态
+    db.keywords["旧词"] = { type = "包含", action = "block" }
+    local before = db.keywordsVersion
+    Storage.EnsureDefaults(db)
+    H.assertEqual(db.keywords["旧词"].action, nil, "残留 action 应被清除")
+    H.assertTrue(db.keywordsVersion > before, "迁移改动词表后应递增版本号")
+end
+
+testEnsureDefaultsStableKeepsVersion()

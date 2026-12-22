@@ -106,6 +106,7 @@ local db = {
 local ns = {
     Storage = {
         ActiveDB = function() return db end,
+        GetDB = function() return db end,
     },
     ChatHook = {
         Enable = function() chatHookCalls.Enable = chatHookCalls.Enable + 1 end,

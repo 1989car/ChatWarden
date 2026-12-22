@@ -14,6 +14,7 @@ local function makeTab(log, settings)
     local ns = {
         Storage = {
             ActiveDB = function() return db end,
+            GetDB = function() return db end,
         },
         ChatHook = { Now = function() return 1000000 end },
         -- 身份表：测试里把玩家键直接当 GUID 用

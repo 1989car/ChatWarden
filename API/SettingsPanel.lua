@@ -32,7 +32,9 @@ local BUTTON_WIDTH_ACTION = 64   -- 黑名单
 local BUTTON_GAP = 4
 
 local function db()
-    return ns.Storage.ActiveDB()
+    -- 引导（ADDON_LOADED）已完成字段补齐与迁移归一化，读路径直接取库即可；
+    -- 词表写入的缓存失效由 Storage.SetKeyword / RemoveKeyword 负责。
+    return ns.Storage.GetDB()
 end
 
 -- 名单的解析、增删、条目构造全部收在 Core/ListEditor：

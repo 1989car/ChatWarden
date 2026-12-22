@@ -352,22 +352,29 @@ function Storage.EnsureDefaults(db)
 
     -- 旧版数组形态的关键词要先折成按词名索引：
     -- 否则它和新写入的内置词混在一张表里，排序会报 "attempt to compare string with number"。
-    Storage.NormalizeKeywords(db)
+    -- 两个归一化函数都返回实际改动数，版本号只按真实改动递增（见下方版本号注释）。
+    local migratedKeywords = Storage.NormalizeKeywords(db)
 
     -- 动作模型 → 拦截模型：删掉旧的计分内置词，清掉所有词条上的 action / weight。
-    Storage.NormalizeKeywordActions(db)
+    local migratedActions = Storage.NormalizeKeywordActions(db)
 
+    local injectedBuiltins = 0
     for _, record in ipairs(Storage.BUILTIN_KEYWORDS) do
         if db.keywords[record.word] == nil and not db.removedBuiltin[record.word] then
             db.keywords[record.word] = {
                 type = "包含",
                 builtin = true,
             }
+            injectedBuiltins = injectedBuiltins + 1
         end
     end
 
-    -- 词表可能被上面的迁移与内置词注入改过：让热路径重编匹配器。
-    Storage.BumpKeywordsVersion(db)
+    -- 版本号语义是「词表内容变了」（热路径据此重编匹配器，见 API/ChatHook.lua）。
+    -- 只在词表真的被迁移/注入改动，或首次初始化（还没有版本号）时递增；
+    -- 引导之外的重复 EnsureDefaults 不再因读路径副作用稀释这个语义。
+    if migratedKeywords + migratedActions + injectedBuiltins > 0 or db.keywordsVersion == nil then
+        Storage.BumpKeywordsVersion(db)
+    end
 
     -- 名单键归一：热路径直接查名单原始表，不再逐条重建快照。
     normalizeListKeys(db.blacklist)
@@ -390,8 +397,11 @@ function Storage.GetDB()
     return db
 end
 
--- 取当前存档并保证默认字段齐全。API 层统一走这里，
--- 不再各自维护「GetDB + EnsureDefaults」的本地守卫。
+-- 引导期专用取库：取当前存档并做一次全量补默认 + 迁移归一化。
+-- 只允许在 ADDON_LOADED 等引导时机调用——归一化含全词表扫描与排序，
+-- 做进普通读路径会让每次开关/滑块读写都白跑一遍，还会稀释版本号语义。
+-- 引导完成后的所有读写方（API 层与斜杠命令）一律直接 GetDB()：
+-- 字段齐全性已由引导保证，词表写入的缓存失效由 SetKeyword / RemoveKeyword 负责。
 function Storage.ActiveDB()
     local db = Storage.GetDB()
     Storage.EnsureDefaults(db)

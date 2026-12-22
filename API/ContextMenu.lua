@@ -17,8 +17,8 @@ local registered = false
 local MENU_TAGS = { "MENU_UNIT_FRIEND", "MENU_UNIT_FRIEND_OFFLINE" }
 
 local function addToList(field, name, guid)
+    -- 引导已完成字段补齐，写名单走 ListEditor，无需再跑全量归一化
     local db = ns.Storage.GetDB()
-    ns.Storage.EnsureDefaults(db)
     -- 身份解析（GUID 优先 → 完整名反查 → 只按名字登记）、身份表登记与条目构造
     -- 都收在 Core/ListEditor.AddFromContextMenu：与设置面板共用一套条目结构。
     local pid = ns.ListEditor.AddFromContextMenu(db, field, name, guid, ns.ChatHook.Now())
