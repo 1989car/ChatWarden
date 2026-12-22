@@ -180,6 +180,7 @@ do
     }
     ns.RawLog = H.loadModuleWithNS("API/RawLog.lua", ns)
     ns.Storage = H.loadModule("Core/Storage.lua")
+    ns.SecretGuard = H.loadModule("Core/SecretGuard.lua")
     ns.ChatPayload = H.loadModuleWithNS("API/ChatPayload.lua", ns)
     ns.FilterLog = H.loadModuleWithNS("API/FilterLog.lua", ns)
 

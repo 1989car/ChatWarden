@@ -79,6 +79,7 @@ function M.Replay(records, opts)
     -- ChatPayload.SenderExemptions 里都有 pcall / 存在性守卫，缺席即按不豁免处理。
 
     local ns = {}
+    ns.SecretGuard = loadPlain("Core/SecretGuard.lua")
     ns.KeywordFilter = loadPlain("Core/KeywordFilter.lua")
     ns.ScoreEngine = loadPlain("Core/ScoreEngine.lua")
     ns.Behavior = loadPlain("Core/Behavior.lua")

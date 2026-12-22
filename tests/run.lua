@@ -14,6 +14,7 @@ local TEST_FILES = {
     "tests.test_blacklist",
     "tests.test_playerregistry",
     "tests.test_listeditor",
+    "tests.test_secretguard",
     "tests.test_chathook",
     "tests.test_watchdog",
     "tests.test_rawlog",

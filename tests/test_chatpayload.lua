@@ -3,6 +3,7 @@
 local H = require("tests.harness")
 
 local ns = {}
+ns.SecretGuard = H.loadModule("Core/SecretGuard.lua")
 ns.PlayerRegistry = H.loadModule("Core/PlayerRegistry.lua")
 local ChatPayload = H.loadModuleWithNS("API/ChatPayload.lua", ns)
 

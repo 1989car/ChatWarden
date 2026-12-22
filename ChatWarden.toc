@@ -6,6 +6,7 @@
 ## SavedVariables: ChatWardenDB
 ## IconTexture: Interface\ChatFrame\UI-ChatIcon-Chat-Up
 
+Core\SecretGuard.lua
 Core\Storage.lua
 Core\KeywordFilter.lua
 Core\ScoreEngine.lua

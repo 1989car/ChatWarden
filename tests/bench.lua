@@ -98,6 +98,7 @@ end
 -- ---------- 加载插件模块 ----------
 
 local ns = {}
+ns.SecretGuard = H.loadModule("Core/SecretGuard.lua")
 ns.Storage = H.loadModule("Core/Storage.lua")
 ns.KeywordFilter = H.loadModule("Core/KeywordFilter.lua")
 ns.ScoreEngine = H.loadModule("Core/ScoreEngine.lua")

@@ -10,6 +10,8 @@
 local _, ns = ...
 ns = ns or {}
 
+local SecretGuard = ns.SecretGuard
+
 ns.ChatPayload = ns.ChatPayload or {}
 
 local ChatPayload = ns.ChatPayload
@@ -17,16 +19,7 @@ local ChatPayload = ns.ChatPayload
 -- 载荷里的 GUID 在聊天锁定期间可能是机密值，对它做任何字符串操作都可能报错。
 -- 先确认可访问再用；取不到就按「没有身份」处理，退回名字键。
 function ChatPayload.AccessibleGuid(guid)
-    if type(guid) ~= "string" then
-        return nil
-    end
-    if canaccessvalue and not canaccessvalue(guid) then
-        return nil
-    end
-    if guid == "" then
-        return nil
-    end
-    return guid
+    return SecretGuard.AccessibleString(guid)
 end
 
 -- 读取并规范化发送者信息。
@@ -58,22 +51,20 @@ end
 -- UnitGUID 在身份受限状态下可能返回机密值，与载荷 GUID 比较前先过 canaccessvalue，
 -- 读不了的成员按「不是队友」处理（宁可正常过滤也不误豁免）。
 local function isGroupMemberByGUID(guid)
-    if type(guid) ~= "string" or guid == "" or not canaccessvalue(guid) then
+    if not SecretGuard.AccessibleString(guid) then
         return false
     end
     if IsInRaid and IsInRaid() then
         for i = 1, GetNumGroupMembers() do
             local unitGuid = UnitGUID("raid"..i)
-            if unitGuid ~= nil and (not canaccessvalue or canaccessvalue(unitGuid))
-                and unitGuid == guid then
+            if SecretGuard.AccessibleString(unitGuid) and unitGuid == guid then
                 return true
             end
         end
     elseif IsInGroup and IsInGroup() then
         for i = 1, GetNumGroupMembers() do
             local unitGuid = UnitGUID("party"..i)
-            if unitGuid ~= nil and (not canaccessvalue or canaccessvalue(unitGuid))
-                and unitGuid == guid then
+            if SecretGuard.AccessibleString(unitGuid) and unitGuid == guid then
                 return true
             end
         end
@@ -110,13 +101,11 @@ function ChatPayload.ChannelContext(zoneChannelID, channelBaseName)
     -- 频道基名（综合、交易、自定义频道名……）可读时随上下文带出，过滤信息窗口的
     -- 频道位用它代替「其它区域频道」这类种类名。机密值上不能读内容，与
     -- AccessibleGuid 同一套守卫顺序：先 type 再 canaccessvalue，通过后才比对空串。
-    if type(channelBaseName) == "string"
-            and (not canaccessvalue or canaccessvalue(channelBaseName))
-            and channelBaseName ~= "" then
+    if SecretGuard.AccessibleString(channelBaseName) then
         context.channelName = channelBaseName
     end
     if type(zoneChannelID) == "number"
-            and (not canaccessvalue or canaccessvalue(zoneChannelID))
+            and SecretGuard.CanAccess(zoneChannelID)
             and zoneChannelID > 0 and C_ChatInfo then
         local generalID = C_ChatInfo.GetGeneralChannelID()
         if generalID and zoneChannelID == generalID then
@@ -132,7 +121,7 @@ function ChatPayload.ChannelContext(zoneChannelID, channelBaseName)
     if context.channelName and C_ChatInfo then
         local info = C_ChatInfo.GetChannelInfoFromIdentifier(context.channelName)
         if type(info) == "table"
-                and (not canaccesstable or canaccesstable(info))
+                and SecretGuard.CanAccessTable(info)
                 and info.channelType == Enum.PermanentChatChannelType.Custom then
             context.isCustomChannel = true
         end
@@ -157,7 +146,7 @@ function ChatPayload.ChatRestrictionActive()
         if not ok then
             return true
         end
-        if not canaccessvalue or not canaccessvalue(value) then
+        if not SecretGuard.CanAccess(value) then
             return true
         end
         if value then
@@ -178,7 +167,7 @@ function ChatPayload.ChatRestrictionActive()
             if not ok then
                 return true
             end
-            if not canaccessvalue or not canaccessvalue(value) then
+            if not SecretGuard.CanAccess(value) then
                 return true
             end
             if value then

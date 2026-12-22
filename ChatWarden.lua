@@ -58,6 +58,7 @@ ns.SlashCommand = pickSlashCommand()
 -- Core 文件按 .toc 的加载顺序先于本文件加载，已在各自末尾挂到 ns；
 -- 这里的 `or {}` 是兜底，防止某个模块缺失时引导崩溃。
 ns.Storage = ns.Storage or {}
+ns.SecretGuard = ns.SecretGuard or {}
 ns.KeywordFilter = ns.KeywordFilter or {}
 ns.ScoreEngine = ns.ScoreEngine or {}
 ns.Behavior = ns.Behavior or {}

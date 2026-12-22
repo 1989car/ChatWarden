@@ -22,6 +22,10 @@ local Watchdog = ns.PipelineWatchdog
 
 local L = ns.Locale
 
+-- 机密值守卫（Core/SecretGuard.lua）。防御式取用：离线测试只注入判定逻辑时
+-- 不带 Core 层，此时按「读得到」处理，与旧的内联守卫语义一致。
+local SecretGuard = ns.SecretGuard
+
 -- 单调时钟，与 ChatHook 的 behaviorNow 同一基准（客户端重启后 GetTime 归零，
 -- 这里只做会话内比较，不受影响）。游戏里 GetTime / time 都可用；
 -- 离线测试环境两者皆无，退回 os.time。
@@ -183,7 +187,7 @@ local function tickInner()
     local lockdown = false
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
         local ok, value = pcall(C_ChatInfo.InChatMessagingLockdown)
-        if ok and (not canaccessvalue or canaccessvalue(value)) then
+        if ok and (not SecretGuard or SecretGuard.CanAccess(value)) then
             lockdown = value and true or false
         end
     end
