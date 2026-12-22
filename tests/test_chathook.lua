@@ -4,6 +4,7 @@ local H = require("tests.harness")
 
 -- 注入依赖，让 ChatHook 的纯函数能在离线环境里跑
 local ns = {}
+ns.SecretGuard = H.loadModule("Core/SecretGuard.lua")
 ns.KeywordFilter = H.loadModule("Core/KeywordFilter.lua")
 ns.ScoreEngine = H.loadModule("Core/ScoreEngine.lua")
 ns.Behavior = H.loadModule("Core/Behavior.lua")
@@ -589,6 +590,28 @@ do
     H.assertEqual(restrictedDecision.senderKey, "restricted", "受限身份应走受限键")
     H.assertEqual(restrictedDecision.channelName, "大脚世界频道", "受限身份路径也应带真实频道名")
 
+    -- 3b) 受限身份去重键必须带频道维度：同一线号在不同频道是不同的消息。
+    --     旧实现的受限键是「事件:线号」，跨频道会误判重复——第二个频道的
+    --     首条消息会被重放第一个频道的决定（该频道的首条拦截没有判定记录）。
+    --     用判定记录计数区分首帧与重放：首帧拦截各通知一次判定总线。
+    _G.ChatWardenDB = ns.Storage.EnsureDefaults({})
+    local function callFilterChannel(text, playerName, lineID, channel)
+        return { captured(nil, "CHAT_MSG_CHANNEL", text, playerName, "通用", "测试频道",
+            playerName, "", 37, 9, channel, 1, lineID, 0, nil, nil, nil) }
+    end
+    local decisionsBeforeCross = #decisions
+    local crossFirst = callFilterChannel("代练速来", SECRET, 9001, "大脚世界频道")
+    H.assertTrue(crossFirst[1] == true, "受限身份跨频道首条应拦截")
+    H.assertEqual(#decisions, decisionsBeforeCross + 1, "第一条应产生新的判定记录")
+    local crossSecond = callFilterChannel("代练速来", SECRET, 9001, "交易频道")
+    H.assertTrue(crossSecond[1] == true, "不同频道同线号也应拦截")
+    H.assertEqual(#decisions, decisionsBeforeCross + 2,
+        "不同频道同线号应各自首帧判定（去重键带频道维度），不共用决定")
+    -- 同频道同线号：第二帧重放，不产生新判定记录
+    local crossReplay = callFilterChannel("代练速来", SECRET, 9001, "交易频道")
+    H.assertTrue(crossReplay[1] == true, "同频道同线号第二帧仍应拦截（重放决定）")
+    H.assertEqual(#decisions, decisionsBeforeCross + 2, "同频道同线号重放不应产生新判定记录")
+
     -- 4) 整条载荷不可读：原样放行并计数
     local lockedBefore = ChatHook.SecretStats().lockedAll
     local locked = callFilter(SECRET, SECRET, 444)
@@ -695,6 +718,11 @@ do
     H.assertFalse(ok, "回调体内的报错应重新抛出（诊断可见）")
     H.assertContains(tostring(pipelineErr), "decide:", "抛出的错误应带阶段名前缀")
     H.assertContains(tostring(pipelineErr), "secret string", "阶段前缀后应保留原始错误信息")
+
+    -- 8b) 阶段标记必须是文件局部变量：声明位置若晚于受限路径的赋值点，
+    --     Lua 会把赋值落成全局 _G.stage，既污染全局命名空间，也使错误前缀失效。
+    --     跑完正常与受限两条管线后，全局里不应出现 stage。
+    H.assertNil(rawget(_G, "stage"), "管线运行后不应泄漏全局 _G.stage")
 
     -- 9) 副本机密暂停门：受限期间整条放行并计数，限制解除后自动恢复处理。
     --    RefreshRestriction(true) 跳过懒刷新节流（GetTime 桩恒定，节流会挡住重查）。

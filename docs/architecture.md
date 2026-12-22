@@ -16,6 +16,7 @@ tests/              离线断言
 
 | 文件 | 职责 |
 | --- | --- |
+| `Core/SecretGuard.lua` | 机密值守卫：把「受限状态下载荷值可能是机密值」的平台不变量收敛成四个函数——`CanAccess`（值守卫，探针缺失按可读处理、探针抛错按不可读处理）、`CanAccessTable`（表守卫）、`Accessible`（可访问返回原值否则 nil）、`AccessibleString`（可访问非空字符串）。ChatHook / ChatPayload / PipelineWatchdog 的逐字段守卫都从这里取，全局探针 `canaccessvalue` / `canaccesstable` 只在本文件出现 |
 | `Core/Storage.lua` | 存档结构、默认值、读盘补全、幂等归一化（`NormalizeKeywords` 折旧数组形态关键词、`NormalizeKeywordActions` 收敛旧动作模型）、`removedBuiltin` 记录与版本号（`CURRENT_VERSION = 4`）；`ActiveDB()` = GetDB + EnsureDefaults 一步到位，API 层统一走它；词表写入统一走 `SetKeyword` / `RemoveKeyword`（内置词删除记入 removedBuiltin、版本号自动递增） |
 | `Core/KeywordFilter.lua` | 关键词匹配（包含 / 整词，大小写不敏感） |
 | `Core/ScoreEngine.lua` | 五类评分信号、递减加分、半衰期衰减、阈值判定、文本归一化、字符级相似度 |
@@ -28,7 +29,7 @@ tests/              离线断言
 | `API/ChatPayload.lua` | 聊天载荷适配：机密值保护（`AccessibleGuid`）、发送者规范化（`NormalizeSender`）、好友 / 公会 / 队伍豁免查询、频道上下文判定——ChatHook 里所有触碰游戏 API 与载荷机密值的代码都在这里 |
 | `API/FilterLog.lua` | 过滤日志总线：判定回调注册（`OnDecision`）与一对多分发（`Notify`），单个监听者出错只打印不影响其余 |
 | `API/RawLog.lua` | 原始聊天语料缓冲（调试，`rawLogEnabled` 默认关）：`Begin` 把载荷快照写入存档环形缓冲 `rawLog`（容量 1000，旧的先挤出），`Complete` 补记判定结果；随 SavedVariables 落盘，由 `tests/export_corpus.lua` 导出成离线测试语料、`tests/replay_corpus.lua` 重放回过滤管线做判定级回归 |
-| `API/ChatHook.lua` | 过滤器注册/注销、去重环、判定管线（关键词 → 黑白名单 → 行为 → 评分）、改写与多聊天框重放；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
+| `API/ChatHook.lua` | 过滤器注册/注销、去重环、统一判定管线（`runPipeline`：频道判定 → 去重 → 语料捕获 → 判定 → 记账/重放，正常身份与受限身份两条路径共用同一骨架、只有判定一步不同——受限身份走 `decideRestricted`，只做文本级关键词与精简）、改写与多聊天框重放；纯逻辑函数收敛在 `ChatHook._test` 测试面，真机导出面只留运行期接口（`Enable`/`Disable`/`Now`/`DedupeKey`/`PruneRecentMessages`/`SecretStats`） |
 | `API/ScoreStore.lua` | 评分记录周期清理、登出写盘、可见列表排序 |
 | `API/FilteredTab.lua` | 过滤信息聊天 tab 的创建、写入、清空、显隐 |
 | `API/ContextMenu.lua` | 向暴雪玩家菜单（`MENU_UNIT_FRIEND`）追加条目 |
@@ -48,8 +49,10 @@ tests/              离线断言
    │   事件刷新 + 每秒懒刷新）→ 放行并累计 suspendedMessages
    ├─ 存档字段缺失（settings / scores 非表）？ → 放行
    ├─ 总开关关闭？ ─────────────────────────→ 放行
-   ├─ canaccessvalue 检查失败（整条载荷不可读）？ → 放行（正文可读而名字不可读走受限身份路径）
-   ├─ 后续载荷字段逐个过 canaccessvalue（lineID / 频道基名 / zoneChannelID 不可读按缺失处理，
+   ├─ canaccessvalue 检查失败（整条载荷不可读）？ → 放行（正文可读而名字不可读走受限身份路径，
+   │   两条路径汇入同一套 runPipeline：频道判定 → 去重 → 语料捕获 → 判定 → 记账/重放）
+   ├─ 后续载荷字段逐个过 SecretGuard（Core/SecretGuard.lua 统一封装 canaccessvalue /
+   │   canaccesstable：lineID / 频道基名 / zoneChannelID 不可读按缺失处理，
    │   副本等沟通受限地图上字段可能单独是机密值，2026-12-20 修复点）
    ├─ ChatPayload.NormalizeSender（载荷第 12 位 GUID → 玩家唯一键 pid；缺 GUID 时退回名字键）
    ├─ 登记玩家（GUID / 完整名 / 短名写入 Core/PlayerRegistry 的登记表）

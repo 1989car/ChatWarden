@@ -10,6 +10,8 @@ ns.ChatHook = ns.ChatHook or {}
 
 local ChatHook = ns.ChatHook
 
+local SecretGuard = ns.SecretGuard
+
 -- 需要注册过滤器的聊天事件
 -- 队长频道是独立事件（不是 CHAT_MSG_PARTY 的重复触发），黑名单要对所有频道生效，
 -- 因此必须一并注册。它们由 Policy 归入私密类。
@@ -94,12 +96,9 @@ end
 -- 机密值过滤：受限状态下正文之后的载荷字段可能单独变机密值，而机密值上
 -- tostring、比较、算术都直接报错。进入去重键、频道键、频道判定的字段先过这里，
 -- 不可读的按 nil 处理（下游按「上下文缺失」走保守路径）。
--- canaccessvalue 缺失（离线测试未打桩）时视为可读，保持纯函数可测。
+-- 判定规则统一收在 Core/SecretGuard.lua；探针缺失（离线测试未打桩）时视为可读。
 local function accessible(value)
-    if value == nil or not canaccessvalue or canaccessvalue(value) then
-        return value
-    end
-    return nil
+    return SecretGuard.Accessible(value)
 end
 
 -- 去重键：同一 lineID 代表同一条消息实例。
@@ -208,7 +207,7 @@ function ChatHook.ChannelNameFor(kind, context)
     return context.channelName
 end
 
--- 语料用的载荷快照（调试，见 API/RawLog.lua）：逐字段过 canaccessvalue，
+-- 语料用的载荷快照（调试，见 API/RawLog.lua）：逐字段过机密值守卫，
 -- 机密值不入缓冲——缓冲会随 SavedVariables 序列化写盘，而机密值不能进存档。
 -- 不可读的槽位留空，快照因此可能带洞；离线重放按 [n] 显式键取值不受影响。
 local function capturePayloadArgs(arg1, arg2, arg3, arg4, arg5, arg6,
@@ -218,7 +217,7 @@ local function capturePayloadArgs(arg1, arg2, arg3, arg4, arg5, arg6,
     local out = {}
     for i = 1, 14 do
         local value = raw[i]
-        if value ~= nil and canaccessvalue(value) then
+        if value ~= nil and SecretGuard.CanAccess(value) then
             out[i] = value
         end
     end
@@ -438,88 +437,33 @@ local function buildTransformedArgs(kind, args, condenseEnabled)
 end
 
 -- 受限身份路径：文本可读，但发送者名字（arg2）是机密值。
--- 只做文本级的两件事——关键词拦截与整段重复精简；凡是按人算的规则
--- （名单、评分、去重窗口、最小间隔、身份登记）都没有可用的发送者键，全部跳过。
--- 机密值上不允许做取长度、取子串这类字符串操作，因此本路径绝不碰 arg2。
--- 返回值形状与 onChatEvent 一致：true=拦截；false, ...=改写回传；nil=放行不改写。
-local function handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
-        arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
-    stage = "restricted-context"
-    -- 频道字段（arg9 / arg7）同样可能不可读：arg9 可读才做频道判定，Policy 会按
-    -- 「其它区域频道」这一保守值处理，精简与关键词对它依然生效
-    --（arg7 的守卫在 ChatPayload.ChannelContext 内部）。
-    -- 基名可读时随上下文带出，判定记录同样带上真实频道名（限频道类种类）。
-    local context = nil
-    if canaccessvalue(arg9) then
-        context = ns.ChatPayload.ChannelContext(arg7, arg9)
-    end
-    local kind = ns.Policy.Classify(event, context)
-    local channelName = ChatHook.ChannelNameFor(kind, context)
+-- 阶段标记：回调体里任何一次报错都把当前阶段名拼进错误信息重新抛出——
+-- Bugsack 里「阶段名: 原错误」直接指明哪一步漏了守卫，不用再等下一次复现去猜。
+-- 声明必须位于所有会赋值它的函数之前：Lua 的 local 只有声明后进入作用域，
+-- 声明前赋值会落成全局变量 _G.stage，既污染全局命名空间，也使错误前缀失效。
+local stage = "entry"
 
-    if not ns.Policy.ShouldInspect(kind, settings, nil) then
-        return
-    end
-
-    -- 去重只靠可读字段拼键：lineID 不可读时退回文本。
-    -- 同一条消息会在每个聊天框各回调一次，只有第一个做完整判定，其余重放决定。
-    stage = "restricted-key"
-    local key
-    if canaccessvalue(arg11) and (arg11 or 0) ~= 0 then
-        key = tostring(event) .. ":" .. tostring(arg11)
-    else
-        key = tostring(event) .. ":t:" .. tostring(arg1)
-    end
-    if not claimSeen(key) then
-        return replayOutcome(key)
-    end
-
-    -- 语料记录：受限身份路径只有逐字段确认过可读的部分能入缓冲
-    --（arg1 在入口已确认；arg9 可读时 context 才存在；arg11 与去重键同一条件）。
-    -- 发送者（arg2）与其余未确认字段一律不进缓冲。
-    local record = nil
-    if ns.RawLog then
-        local snapshot = { [1] = arg1 }
-        if context then
-            snapshot[9] = arg9
-        end
-        if canaccessvalue(arg11) and (arg11 or 0) ~= 0 then
-            snapshot[11] = arg11
-        end
-        record = ns.RawLog.Begin(db, event, ChatHook.Now(), snapshot, true)
-    end
-
-    local discard = false
-    local args = nil
-    local decision = nil
-    stage = "restricted-decide"
-    local blockedName = evaluateKeywords(db, settings, arg1)
+-- 受限身份路径的判定段（发送者身份不可读，pid 缺失）：只做文本级的两件事——
+-- 关键词拦截与整段重复精简；凡是按人算的规则（名单、评分、去重窗口、最小间隔、
+-- 身份登记）都没有可用的发送者键，全部跳过。
+-- 机密值上不允许做取长度、取子串这类字符串操作，因此本路径绝不碰 args[2]。
+-- 返回 (discard, transformed, decision)，形状与正常路径的判定段一致。
+local function decideRestricted(db, settings, kind, channelName, args)
+    local blockedName = evaluateKeywords(db, settings, args[1])
     if blockedName then
-        decision = makeDecision(kind, RESTRICTED_SENDER_KEY,
-            ns.Locale.SENDER_RESTRICTED, arg1,
+        local decision = makeDecision(kind, RESTRICTED_SENDER_KEY,
+            ns.Locale.SENDER_RESTRICTED, args[1],
             string.format(ns.Locale.REASON_KEYWORD_FMT, blockedName), "keyword", 0, channelName)
         notifyDecision(decision)
-        discard = true
-    else
-        -- 精简改写：BuildTransformedArgs 只看文本（arg1），对机密值的其余参数
-        -- 原样回传，不做任何加工——客户端自己会处理它们。
-        -- 开关与频道检查在前：不做精简就不组装参数表。
-        if settings.condenseEnabled and ns.Policy.CanCondense(kind) then
-            args = buildTransformedArgs(kind,
-                { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
-                settings.condenseEnabled)
-        end
+        return true, nil, decision
     end
-    storeOutcome(key, discard, args)
-    if record then
-        ns.RawLog.Complete(record, discard, args, decision)
+    -- 精简改写：buildTransformedArgs 只看文本（args[1]），对机密值的其余参数
+    -- 原样回传，不做任何加工——客户端自己会处理它们。
+    -- 开关与频道检查在前：不做精简就不组装参数表。
+    if settings.condenseEnabled and ns.Policy.CanCondense(kind) then
+        return false, buildTransformedArgs(kind, args, settings.condenseEnabled), nil
     end
-    if discard then
-        return true
-    end
-    if args then
-        -- unpack 的上界必须写死 14：机密值参数可能让 #out 取到错误长度
-        return false, unpack(args, 1, 14)
-    end
+    return false, nil, nil
 end
 
 -- 第一帧的完整判定：只有第一个收到这条消息的聊天框走这里，
@@ -528,13 +472,13 @@ end
 -- 与 decision（判定记录表，放行路径为 nil；语料补记用它取原因文案）。
 -- 只在这一个地方写过滤日志（FilterLog.Notify）与行为状态（Sample / MarkAccepted），
 -- 保证多聊天框不会重复记账、重复扣分。
-local function decideFirstFrame(db, settings, event, pid, fullName, shortName, guid, text, now,
-        arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
-    local context = ns.ChatPayload.ChannelContext(arg7, arg9)
-    local kind = ns.Policy.Classify(event, context)
-    -- 真实频道名（如「交易」）挂进判定记录，过滤信息窗口的频道位优先显示它；
-    -- 说/喊/密语等没有频道名，窗口继续显示「种类名」。
-    local channelName = ChatHook.ChannelNameFor(kind, context)
+-- sender 是发送者身份表 { pid, fullName, shortName, guid }（见 NormalizeSender）；
+-- context / channelName / args 由统一管线 runPipeline 计算后传入。
+local function decideFirstFrame(db, settings, event, kind, sender, text, now, channelName, args)
+    local pid = sender.pid
+    local fullName = sender.fullName
+    local shortName = sender.shortName
+    local guid = sender.guid
 
     -- 黑名单优先于一切：设计 §3.2 第 7 步要求它先于豁免判定，
     -- 否则被豁免的玩家（好友 / 队伍成员 / 已关闭的频道）会逃过黑名单。
@@ -565,7 +509,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     -- 频道键在多条消息之间是同一个，记住上一次的结果省掉每条消息一次的拼接。
     -- 基名可能是机密值：比较与 tostring 都会报错，而且缓存里绝不能存进机密值
     -- （之后与可读基名的比较同样会炸），先按可访问性过滤成可读值或 nil。
-    local channelBaseName = accessible(arg9)
+    local channelBaseName = accessible(args[9])
     if event ~= lastChannelEvent or channelBaseName ~= lastChannelName then
         lastChannelEvent = event
         lastChannelName = channelBaseName
@@ -591,9 +535,7 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     -- 否则 arg13 / arg14 会丢失（战网密语玩家链接会退化成纯文本）。
     local transformed = nil
     if settings.condenseEnabled and ns.Policy.CanCondense(kind) then
-        transformed = buildTransformedArgs(kind,
-            { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14 },
-            settings.condenseEnabled)
+        transformed = buildTransformedArgs(kind, args, settings.condenseEnabled)
     end
     if transformed then
         return false, transformed, nil
@@ -601,11 +543,70 @@ local function decideFirstFrame(db, settings, event, pid, fullName, shortName, g
     return false, nil, nil
 end
 
--- 出错阶段标记：受限状态下堆栈本身是机密（debugstack 拿不到行号，BugGrabber
--- 只能存下「debugstack() returned secrets」），回调体里任何一次报错都把当前
--- 阶段名拼进错误信息重新抛出——Bugsack 里「阶段名: 原错误」直接指明哪一步
--- 漏了守卫，不用再等下一次复现去猜。
-local stage = "entry"
+-- 统一判定管线：正常身份与受限身份两条路径共用同一套
+-- 频道判定 → 去重 → 语料捕获 → 判定 → 记账 / 重放 骨架。
+-- sender 非 nil 是正常身份（表内含 pid/fullName/shortName/guid），
+-- nil 表示受限身份（arg2 机密，发送者键退回 RESTRICTED_SENDER_KEY）。
+-- args 是载荷快照表 {[1]..[14]}；返回形状：true=拦截；false, ...=改写回传；nil=放行。
+-- 过去受限路径自带一份平行实现（手工拼去重键、手工挑语料字段），与正常路径
+-- 逐渐漂移：去重键丢频道维度、语料只记 1/9/11 三个槽位。收拢到这里后两个分支
+-- 只有 decide 一步不同，其余行为逐字段一致。
+local function runPipeline(db, settings, event, args, sender)
+    -- 频道判定两条路径统一发起：ChannelContext 内部逐字段守卫，arg9 机密时
+    -- 按缺失处理，得到同一个保守上下文。
+    stage = "context"
+    local context = ns.ChatPayload.ChannelContext(args[7], args[9])
+    local kind = ns.Policy.Classify(event, context)
+    -- 真实频道名（如「交易」）挂进判定记录，过滤信息窗口的频道位优先显示它；
+    -- 说/喊/密语等没有频道名，窗口继续显示「种类名」。
+    local channelName = ChatHook.ChannelNameFor(kind, context)
+
+    -- 同一条消息会在每个聊天框各回调一次。只有第一个处理的聊天框做完整判定；
+    -- 其余聊天框必须重放同一个决定——拦截要一起拦、改写要一起改，
+    -- 否则被拦的消息会在第二个聊天框按原文漏出来（多 tab 看同一频道时）。
+    stage = "dedupe"
+    local now = ChatHook.Now()
+    local pid = sender and sender.pid or RESTRICTED_SENDER_KEY
+    local key = ChatHook.DedupeKey(event, pid, args[1], args[11], now, args[9])
+    if not claimSeen(key) then
+        return replayOutcome(key)
+    end
+
+    -- 语料记录（调试，默认关）：第一帧先记原始载荷快照，判定完成后补记结果。
+    -- Begin 在 rawLogEnabled 关闭时返回 nil，后续 Complete 跳过，整条路径零写入。
+    -- capturePayloadArgs 逐字段守卫，机密字段（含受限路径的 arg2）一律不入缓冲。
+    stage = "capture"
+    local record = nil
+    if ns.RawLog then
+        record = ns.RawLog.Begin(db, event, now, capturePayloadArgs(
+            args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8],
+            args[9], args[10], args[11], args[12], args[13], args[14]), sender == nil)
+    end
+
+    -- 两条路径只有判定一步不同：正常身份走全量规则（名单 / 评分 / 间隔 / 行为），
+    -- 受限身份只做文本级的关键词与精简。
+    local discard, transformed, decision
+    stage = "decide"
+    if sender then
+        discard, transformed, decision = decideFirstFrame(db, settings, event, kind, sender,
+            args[1], now, channelName, args)
+    else
+        discard, transformed, decision = decideRestricted(db, settings, kind, channelName, args)
+    end
+
+    stage = "store"
+    storeOutcome(key, discard, transformed)
+    if record then
+        ns.RawLog.Complete(record, discard, transformed, decision)
+    end
+    if discard then
+        return true
+    end
+    if transformed then
+        -- unpack 的上界必须写死 14：机密值参数可能让 #out 取到错误长度
+        return false, unpack(transformed, 1, 14)
+    end
+end
 
 -- 副本机密暂停门：受限状态（聊天锁定 / 沟通受限地图等）下聊天载荷整条或逐字段
 -- 变机密值，管线无法处理——与其每条消息擦着机密值边界走，不如受限期间整条让路：
@@ -674,18 +675,19 @@ local function onChatEventInner(chatFrame, event, arg1, arg2, arg3, arg4, arg5, 
 
     -- 机密值保护：聊天锁定期间（过图读图等受限状态）消息内容不可读，只能原样放行。
     -- 文本可读但发送者身份不可读时，走受限身份路径：关键词与精简照常生效，
-    -- 按人统计的规则跳过（见 handleRestrictedSender）。
-    if not canaccessvalue(arg1) then
+    -- 按人统计的规则跳过（见 decideRestricted）。
+    if not SecretGuard.CanAccess(arg1) then
         secretStats.lockedAll = secretStats.lockedAll + 1
         return
     end
-    if not canaccessvalue(arg2) then
+    if not SecretGuard.CanAccess(arg2) then
         secretStats.restrictedSender = secretStats.restrictedSender + 1
-        return handleRestrictedSender(event, arg1, arg2, arg3, arg4, arg5, arg6,
-            arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, settings, db)
+        stage = "pipeline"
+        return runPipeline(db, settings, event,
+            { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9,
+              arg10, arg11, arg12, arg13, arg14 }, nil)
     end
 
-    local text = arg1
     -- arg2 是完整名（跨服带 realm），arg12 是发送者 GUID。
     -- 内部键用 pid（GUID 优先），显示用完整名。
     stage = "normalize"
@@ -709,40 +711,13 @@ local function onChatEventInner(chatFrame, event, arg1, arg2, arg3, arg4, arg5, 
     -- 旧版评分记录按小写完整名索引，这里并到 GUID 键上（改名也不丢历史分值）。
     ns.Storage.MergeLegacyScores(db, pid, fullName, now, settings.halfLifeMinutes)
 
-    -- 同一条消息会在每个聊天框各回调一次。只有第一个处理的聊天框做完整判定；
-    -- 其余聊天框必须重放同一个决定——拦截要一起拦、改写要一起改，
-    -- 否则被拦的消息会在第二个聊天框按原文漏出来（多 tab 看同一频道时）。
-    stage = "dedupe"
-    local key = ChatHook.DedupeKey(event, pid, text, arg11, now, arg9)
-    if not claimSeen(key) then
-        return replayOutcome(key)
-    end
-
-    -- 语料记录（调试，默认关）：第一帧先记原始载荷快照，判定完成后补记结果。
-    -- Begin 在 rawLogEnabled 关闭时返回 nil，后续 Complete 跳过，整条路径零写入。
-    local record = nil
-    if ns.RawLog then
-        record = ns.RawLog.Begin(db, event, now, capturePayloadArgs(
-            arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14))
-    end
-
-    local discard, args, decision
-    stage = "decide"
-    discard, args, decision = decideFirstFrame(db, settings, event, pid, fullName, shortName, guid,
-        text, now, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14)
-    stage = "store"
-    storeOutcome(key, discard, args)
-    if record then
-        ns.RawLog.Complete(record, discard, args, decision)
-    end
-    if discard then
-        return true
-    end
-    if args then
-        -- unpack 的上界必须写死 14：args 里可能含 nil（普通玩家的 arg13 就是 nil），
-        -- 用 #args 取长度会被 nil 截断，导致参数个数不对。
-        return false, unpack(args, 1, 14)
-    end
+    -- 正常身份交给统一管线：频道判定、去重、语料捕获、判定与记账都在里面，
+    -- 与受限身份路径共用同一骨架（见 runPipeline）。
+    stage = "pipeline"
+    return runPipeline(db, settings, event,
+        { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9,
+          arg10, arg11, arg12, arg13, arg14 },
+        { pid = pid, fullName = fullName, shortName = shortName, guid = guid })
 end
 
 -- 成功时原样转发全部返回值（改写路径要回传 14 个参数，不能截断）；
