@@ -206,10 +206,11 @@ function MinimapButton.Init()
     background:SetPoint("TOPLEFT", 7, -5)
     background:SetVertexColor(0.85, 0.85, 0.85)
 
-    -- 图标与 .toc 的 IconTexture 同款；停用时由 Refresh 去饱和变灰
+    -- 图标用五色哨徽的三栏简化版（≤24px 减法档；.toc 的 IconTexture 是五栏完整版）；
+    -- 路径不带扩展名，将来 PNG 换 BLP/TGA 时不用改代码；停用时由 Refresh 去饱和变灰
     local icon = frame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(17, 17)
-    icon:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up")
+    icon:SetTexture("Interface\\AddOns\\ChatWarden\\Media\\chatwarden-simple-64")
     icon:SetPoint("TOPLEFT", 7, -6)
 
     frame:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")

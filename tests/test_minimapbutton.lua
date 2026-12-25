@@ -168,8 +168,8 @@ H.assertEqual(frame.name, "ChatWardenMinimapButton", "按钮应有全局名")
 H.assertEqual(frame.parent, _G.Minimap, "按钮应挂在 Minimap 上")
 H.assertEqual(frame.size[1], 31, "按钮应为 31px")
 H.assertEqual(#frame.textures, 3, "应创建边框、底色、图标三张贴图")
-H.assertEqual(frame.textures[3].texture, "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
-    "图标应与 IconTexture 同款")
+H.assertEqual(frame.textures[3].texture, "Interface\\AddOns\\ChatWarden\\Media\\chatwarden-simple-64",
+    "图标应为五色哨徽三栏简化版")
 H.assertEqual(frame.textures[3].drawLayer, "ARTWORK", "图标应在 ARTWORK 层")
 H.assertNotNil(frame.highlight, "应有鼠标高亮贴图")
 H.assertTrue(frame.scripts.OnClick ~= nil, "应注册 OnClick")
