@@ -148,7 +148,7 @@ L.SELFCHECK_DEDUPE_SAME = "同 lineID 应产生相同去重键"
 L.SELFCHECK_DEDUPE_DIFF = "不同 lineID 应产生不同去重键"
 
 -- 过滤 tab
-L.TAB_NAME = "过滤信息"
+L.TAB_NAME = "过滤"
 L.REASON_BLACKLIST = "黑名单"
 L.REASON_DUPLICATE = "重复消息"
 -- 拦截原因文本，格式与设计文档 §4.6 一致
